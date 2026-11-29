@@ -43,7 +43,13 @@ jobs:
           git add docs/data/latest.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: 更新 Apple 礼品卡价格监控快照"
-            git push
+            for i in 1 2 3; do
+              if git push; then
+                break
+              fi
+              echo "第 $i 次推送遇到远端更新，rebase 后重试..."
+              git pull --rebase -X theirs origin main
+            done
           else
             echo "价格数据无变化，跳过提交"
           fi
