@@ -1,7 +1,13 @@
-import { COUNTRY_META, detectBrandSeries, fetchText, isExcludedCountry, mapLimit, normalizeCountry, roundNum } from "../utils.mjs";
+import { CHROME_UA, COUNTRY_META, detectBrandSeries, fetchText, isExcludedCountry, mapLimit, normalizeCountry, roundNum } from "../utils.mjs";
 
 const SITE_ID = "recharge";
 const SITE_NAME = "Recharge";
+const GRAPHQL_URL = "https://www.recharge.com/v2/graphql";
+const BASE_CURRENCY_CODES = [
+  "GBP", "EUR", "AUD", "CAD", "CHF", "SEK", "NOK", "DKK", "PLN", "AED",
+  "SAR", "NZD", "TRY", "JPY", "HKD", "KRW", "MYR", "SGD", "TWD", "MXN",
+  "BRL", "INR", "IDR", "THB",
+];
 const BASE_COUNTRIES = [
   "ae", "at", "au", "be", "ca", "ch", "de", "dk", "es", "fi", "fr", "gb",
   "ie", "it", "jp", "nl", "no", "nz", "pl", "pt", "sa", "se", "tr", "us",
@@ -34,10 +40,49 @@ function collectProductsFromLdJson(node, out) {
 }
 
 /**
- * 采集 Recharge.com 全球 Apple / PlayStation / Xbox 礼品卡报价（法币平台，已含页内 Service Fee）
+ * 查询 Recharge 官方 GraphQL 结算汇率（包含站内换汇加价，1 baseCurrency = finalRate USD）
+ */
+async function fetchRechargeUsdRates() {
+  try {
+    const res = await fetch(GRAPHQL_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": CHROME_UA,
+      },
+      body: JSON.stringify({
+        operationName: "exchangeRates",
+        query: `query exchangeRates($targetCurrencyCode: CurrencyCode!, $baseCurrencyCodes: [CurrencyCode!]!) {
+          exchangeRates: currencyExchangeRates(targetCurrencyCode: $targetCurrencyCode, baseCurrencyCodes: $baseCurrencyCodes) {
+            baseCurrency
+            exchangeRate { finalRate }
+          }
+        }`,
+        variables: { targetCurrencyCode: "USD", baseCurrencyCodes: BASE_CURRENCY_CODES },
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return {};
+    const json = await res.json();
+    const map = {};
+    for (const item of json?.data?.exchangeRates || []) {
+      const code = String(item?.baseCurrency || "").toUpperCase();
+      const rate = Number(item?.exchangeRate?.finalRate);
+      if (code && rate > 0) map[code] = rate;
+    }
+    return map;
+  } catch (err) {
+    console.warn(`[Recharge] 官方结算汇率拉取失败，回退国际汇率: ${err.message}`);
+    return {};
+  }
+}
+
+/**
+ * 采集 Recharge.com 全球 Apple / PlayStation / Xbox / Steam 礼品卡真实 USD 结账报价
  */
 export async function collectRecharge(rates = {}) {
   const now = new Date().toISOString();
+  const rechargeRates = await fetchRechargeUsdRates();
   const tasks = [];
   for (const cfg of BRAND_PAGES) {
     for (const cc of cfg.countries) {
@@ -76,17 +121,19 @@ export async function collectRecharge(rates = {}) {
             const priceCur = String(off?.priceCurrency || "").toUpperCase();
             if (!(totalPrice > 0) || !priceCur) continue;
 
-            const payUsd =
-              priceCur === "USD" || priceCur === "USDT"
-                ? totalPrice
-                : rates[priceCur] > 0
-                  ? totalPrice / rates[priceCur]
-                  : null;
-            if (!(payUsd > 0)) continue;
+            const skuCurMatch = String(off?.url || prod?.sku || "").match(/[0-9.]+-([a-z]{3})\b/i);
+            const skuCur = skuCurMatch ? skuCurMatch[1].toUpperCase() : "";
+            const localCur = COUNTRY_META[country]?.currency;
+            if (skuCur && (skuCur !== priceCur || (localCur && skuCur !== localCur))) {
+              continue;
+            }
 
             const components = off?.priceSpecification?.priceComponent || [];
             const baseComp = components.find(
               (c) => /voucher value/i.test(c.name || "") || /BaseService/i.test(c.priceType || "")
+            );
+            const feeComp = components.find(
+              (c) => /service\s*fee/i.test(c.name || "") || /ServiceFee/i.test(c.priceType || "")
             );
             let faceValue = Number(baseComp?.price);
             if (!(faceValue > 0)) {
@@ -95,10 +142,22 @@ export async function collectRecharge(rates = {}) {
             }
             if (!(faceValue > 0)) continue;
 
+            const serviceFee = Number(feeComp?.price) || 0;
+            const checkoutLocalPrice = serviceFee > 0 && totalPrice <= faceValue ? totalPrice + serviceFee : totalPrice;
+            const payUsd =
+              priceCur === "USD" || priceCur === "USDT"
+                ? checkoutLocalPrice
+                : rechargeRates[priceCur] > 0
+                  ? checkoutLocalPrice * rechargeRates[priceCur]
+                  : rates[priceCur] > 0
+                    ? checkoutLocalPrice / rates[priceCur]
+                    : null;
+            if (!(payUsd > 0)) continue;
+
             const fvCur = String(
               off?.priceSpecification?.priceCurrency ||
               String(prod.name || "").match(/\b(USD|EUR|GBP|CAD|AUD|TRY|JPY|CHF|SEK|NOK|DKK|PLN|AED|SAR|NZD|HKD|KRW|MYR|SGD|TWD|MXN|BRL|INR|IDR|THB)\b/i)?.[1] ||
-              COUNTRY_META[country]?.currency ||
+              localCur ||
               priceCur
             ).toUpperCase();
 
