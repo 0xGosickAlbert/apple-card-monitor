@@ -7,6 +7,7 @@ const BRAND_SLUGS = [
   { slug: "apple", brand: "apple" },
   { slug: "playstation", brand: "playstation" },
   { slug: "xbox", brand: "xbox" },
+  { slug: "steam", brand: "steam" },
 ];
 
 const FALLBACK_PREFIXES = [

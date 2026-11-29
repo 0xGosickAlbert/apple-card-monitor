@@ -11,6 +11,7 @@ const BRAND_CATEGORY_TASKS = [
   { brand: "playstation", catId: 4437 },
   { brand: "xbox", catId: 1594 },
   { brand: "xbox", catId: 4478 },
+  { brand: "steam", catId: 517 },
 ];
 
 const CURRENCY_TO_COUNTRY = {

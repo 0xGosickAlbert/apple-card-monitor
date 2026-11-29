@@ -36,6 +36,7 @@ export async function collectCoinsbee() {
     { brand: "apple", primary: "Apple", fallback: "iTunes" },
     { brand: "playstation", primary: "PlayStation", fallback: null },
     { brand: "xbox", primary: "Xbox-Live", fallback: null },
+    { brand: "steam", primary: "Steam", fallback: null },
   ];
 
   const countryTasks = [];
@@ -76,7 +77,7 @@ export async function collectCoinsbee() {
 
   const isNonGiftCardItem = (p) => {
     const txt = `${p.title || ""} ${p.name || ""} ${p.description || ""}`;
-    return /\b(month|months|day|days|week|weeks|year|years|plus|now|essential|extra|deluxe|game\s*pass|gamepass|core|ultimate|ea\s*play|gold|subscription|membership)\b/i.test(txt);
+    return /\b(month|months|day|days|week|weeks|year|years|plus|now|essential|extra|deluxe|game\s*pass|gamepass|core|ultimate|ea\s*play|gold|subscription|membership|random|mystery|deck|dlc|bundle|edition|skins|points|coins)\b/i.test(txt);
   };
 
   const rawOffers = [];
@@ -210,7 +211,7 @@ export async function collectCoinsbee() {
         console.warn(`[Coinsbee] ${primary}/${ccLower} 拉取失败: ${err.message}`);
       }
     },
-    180
+    150
   );
 
   // 同品牌同国家同规格去重，优先保留有货且更便宜的报价

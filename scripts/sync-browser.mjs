@@ -174,7 +174,7 @@ function parseBitrefillOffers(products, now) {
 }
 
 async function main() {
-  console.log("正在启动 ego-browser 采集 Kryptomate 与 Bitrefill 全球 Apple / PlayStation / Xbox 礼品卡...");
+  console.log("正在启动 ego-browser 采集 Kryptomate 与 Bitrefill 全球 Apple / PlayStation / Xbox / Steam 礼品卡...");
   await fs.rm(TMP_RESULT_FILE, { force: true }).catch(() => {});
 
   const browserScript = `
@@ -203,7 +203,7 @@ try {
     process.exit(0);
   }
   const kmMap = new Map();
-  for (const kw of ["Apple", "iTunes", "App Store", "PlayStation", "PSN", "Xbox"]) {
+  for (const kw of ["Apple", "iTunes", "App Store", "PlayStation", "PSN", "Xbox", "Steam"]) {
     const kmRes = await page.fetch("https://cryptomate.store/api/v2/home_search?key=" + encodeURIComponent(kw), { timeout: 15000 });
     if (kmRes.ok) {
       const kmJson = JSON.parse(kmRes.body);
@@ -240,7 +240,7 @@ try {
     process.exit(0);
   } else {
     const slugSet = new Set();
-    for (const q of ["apple", "itunes", "app store", "playstation", "psn", "xbox"]) {
+    for (const q of ["apple", "itunes", "app store", "playstation", "psn", "xbox", "steam"]) {
       const omniRes = await brPage.fetch("https://www.bitrefill.com/api/omni?q=" + encodeURIComponent(q) + "&limit=100", { timeout: 15000 });
       if (omniRes.ok) {
         const oj = JSON.parse(omniRes.body);
@@ -248,7 +248,7 @@ try {
           const bn = String(p.baseName || "").toLowerCase();
           const nm = String(p.name || "").toLowerCase();
           const id = String(p._id || "").toLowerCase();
-          const isExcludedItem = /(game[- ]?pass|gamepass|ps[- ]?plus|playstation[- ]?plus|playstation[- ]?now|ea[- ]?play|ultimate|month|days|points|coins)/i.test(id + " " + nm);
+          const isExcludedItem = /(game[- ]?pass|gamepass|ps[- ]?plus|playstation[- ]?plus|playstation[- ]?now|ea[- ]?play|ultimate|month|days|points|coins|random|mystery|deck|dlc|bundle|edition|skins)/i.test(id + " " + nm);
           if (isExcludedItem) continue;
           if (
             bn === "apple" ||
@@ -256,16 +256,19 @@ try {
             bn.includes("app store") ||
             bn.includes("playstation") ||
             bn.includes("xbox") ||
+            bn.includes("steam") ||
             nm.includes("itunes") ||
             nm.includes("app store") ||
             nm.includes("playstation") ||
             nm.includes("xbox") ||
+            nm.includes("steam") ||
             id.startsWith("apple-") ||
             id.startsWith("itunes-") ||
             id.startsWith("app-store-") ||
             id.startsWith("playstation-") ||
             id.startsWith("psn-") ||
-            id.startsWith("xbox-")
+            id.startsWith("xbox-") ||
+            id.startsWith("steam-")
           ) {
             slugSet.add(p._id);
           }

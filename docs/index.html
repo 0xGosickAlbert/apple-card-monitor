@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Apple / PlayStation / Xbox 礼品卡全球实时比价与汇率浮动监控</title>
+  <title>Apple / PlayStation / Xbox / Steam 礼品卡全球实时比价与汇率浮动监控</title>
   <style>
     :root {
       --bg: #f4f5f7;
@@ -163,7 +163,7 @@
     /* 品牌系列筛选分组 */
     .brand-tabs {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       gap: 10px;
       margin-bottom: 12px;
     }
@@ -486,6 +486,7 @@
     @media (max-width: 600px) {
       .topbar-inner { flex-wrap: wrap; }
       .topbar-actions { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
+      .brand-tabs { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
 </head>
@@ -587,6 +588,7 @@
       { id: "apple", name: "Apple 系列", icon: "🍎" },
       { id: "playstation", name: "PlayStation 系列", icon: "🎮" },
       { id: "xbox", name: "Xbox 系列", icon: "❎" },
+      { id: "steam", name: "Steam 系列", icon: "🕹️" },
     ];
 
     let appData = null;

@@ -11,6 +11,8 @@ const STORE_PAGES = [
   { brand: "playstation", url: "https://www.eneba.com/store/psn-gift-cards-united-kingdom?page=1" },
   { brand: "xbox", url: "https://www.eneba.com/store/xbox-gift-cards?page=1" },
   { brand: "xbox", url: "https://www.eneba.com/store/xbox-gift-cards?page=2" },
+  { brand: "steam", url: "https://www.eneba.com/store/steam-gift-cards?page=1" },
+  { brand: "steam", url: "https://www.eneba.com/store/steam-gift-cards?page=2" },
 ];
 
 function parseFaceValueAndCurrency(name, country) {

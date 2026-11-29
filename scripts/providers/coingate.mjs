@@ -10,6 +10,7 @@ const BRAND_SLUGS = [
   { slug: "playstation", brand: "playstation" },
   { slug: "xbox", brand: "xbox" },
   { slug: "xbox-live", brand: "xbox" },
+  { slug: "steam", brand: "steam" },
 ];
 
 /**

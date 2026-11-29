@@ -368,6 +368,7 @@ export const BRAND_SERIES = [
   { id: "apple", name: "Apple 系列", icon: "🍎" },
   { id: "playstation", name: "PlayStation 系列", icon: "🎮" },
   { id: "xbox", name: "Xbox 系列", icon: "❎" },
+  { id: "steam", name: "Steam 系列", icon: "🕹️" },
 ];
 
 export const EXCLUDED_COUNTRIES = new Set(["KR", "MY", "HK", "DM"]);
@@ -375,6 +376,7 @@ export const EXCLUDED_COUNTRIES_BY_BRAND = {
   apple: new Set(["KR", "MY", "HK", "DM", "NA", "ZA"]),
   playstation: new Set(["TW"]),
   xbox: new Set(["DM", "MH", "TL", "ZW", "WW"]),
+  steam: new Set(["DM"]),
 };
 
 /**
@@ -444,12 +446,25 @@ export function isXboxBrandName(name) {
 }
 
 /**
- * 统一判断商品名称所属礼品卡系列（apple / playstation / xbox），非目标礼品卡返回 null
+ * 识别 Steam 钱包/礼品卡（严格排除游戏本体、随机 Key、DLC、皮肤点数及硬件）
+ */
+export function isSteamBrandName(name) {
+  if (!name) return false;
+  const s = String(name).trim();
+  const excluded =
+    /\b(game|games|deck|random|mystery|surprise|bundle|dlc|edition|supporter|demo|beta|soundtrack|pack|controller|dock|console|points|coins|skins|csgo|cs2|dota|tf2|rust|pubg|pass|subscription|membership)\b/i;
+  if (excluded.test(s)) return false;
+  return /^steam\b/i.test(s) || /\bsteam\s+(?:wallet|gift\s*card|card|top[- ]?up|voucher)\b/i.test(s);
+}
+
+/**
+ * 统一判断商品名称所属礼品卡系列（apple / playstation / xbox / steam），非目标礼品卡返回 null
  */
 export function detectBrandSeries(name) {
   if (isAppleBrandName(name)) return "apple";
   if (isPlayStationBrandName(name)) return "playstation";
   if (isXboxBrandName(name)) return "xbox";
+  if (isSteamBrandName(name)) return "steam";
   return null;
 }
 

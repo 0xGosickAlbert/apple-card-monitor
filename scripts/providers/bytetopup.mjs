@@ -52,18 +52,18 @@ export async function collectByteTopup(rates = {}) {
   const now = new Date().toISOString();
   const productMap = new Map();
 
-  for (const q of ["Apple", "iTunes", "App Store", "PlayStation", "Xbox"]) {
+  for (const q of ["Apple", "iTunes", "App Store", "PlayStation", "Xbox", "Steam"]) {
     try {
       const searchHtml = await fetchText(`${BASE_URL}/products?q=${encodeURIComponent(q)}`, {}, { timeoutMs: 15000 });
       const unescaped = searchHtml.replace(/\\"/g, '"');
-      const matches = [...unescaped.matchAll(/"id":"(\d+)","name":"([^"]*(?:Apple|iTunes|App\s*Store|PlayStation|PSN|Xbox)[^"]*)"[^}]*?"region":"([A-Z]{2})"/gi)];
+      const matches = [...unescaped.matchAll(/"id":"(\d+)","name":"([^"]*(?:Apple|iTunes|App\s*Store|PlayStation|PSN|Xbox|Steam)[^"]*)"[^}]*?"region":"([A-Z]{2})"/gi)];
       for (const m of matches) {
         const brandSeries = detectBrandSeries(m[2]);
         if (!brandSeries) continue;
         productMap.set(m[1], { id: m[1], name: m[2], region: m[3], brandSeries });
       }
       // 兜底匹配未紧邻 region 的产品 id
-      const idMatches = [...unescaped.matchAll(/"id":"(\d+)","name":"([^"]*(?:Apple|iTunes|App\s*Store|PlayStation|PSN|Xbox)[^"]*)"/gi)];
+      const idMatches = [...unescaped.matchAll(/"id":"(\d+)","name":"([^"]*(?:Apple|iTunes|App\s*Store|PlayStation|PSN|Xbox|Steam)[^"]*)"/gi)];
       for (const m of idMatches) {
         const brandSeries = detectBrandSeries(m[2]);
         if (!brandSeries) continue;
@@ -80,6 +80,7 @@ export async function collectByteTopup(rates = {}) {
     { id: "2245", name: "Apple USA", region: "US", brandSeries: "apple" },
     { id: "3667", name: "Playstation USA", region: "US", brandSeries: "playstation" },
     { id: "4410", name: "Xbox USA", region: "US", brandSeries: "xbox" },
+    { id: "4038", name: "Steam USD Global", region: "WW", brandSeries: "steam" },
   ]) {
     if (!productMap.has(fb.id)) {
       productMap.set(fb.id, fb);

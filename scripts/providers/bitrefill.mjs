@@ -23,7 +23,7 @@ export async function collectBitrefillApi(rates = {}) {
 
   try {
     const itemMap = new Map();
-    for (const q of ["apple", "itunes", "app store", "playstation", "xbox"]) {
+    for (const q of ["apple", "itunes", "app store", "playstation", "xbox", "steam"]) {
       const searchRes = await fetchJson(
         `${API_BASE}/products?q=${encodeURIComponent(q)}&include_test_products=false&limit=100`,
         { headers },
