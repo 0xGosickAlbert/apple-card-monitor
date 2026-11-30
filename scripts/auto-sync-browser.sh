@@ -33,9 +33,8 @@ SYNC_CODE=$?
 set -e
 
 if [ "$SYNC_CODE" -eq 2 ]; then
-  echo "[$(date '+%Y-%m-%d %H:%M:%S')] 触发 Cloudflare 人机验证，等待用户在 ego-browser 中点击验证"
-  osascript -e 'display notification "Bitrefill 或 Kryptomate 触发人机验证，请在 ego-browser 中点击验证" with title "Apple 礼品卡监控"' >/dev/null 2>&1 || true
-  exit 0
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] 部分站点触发 Cloudflare 人机验证，等待用户在 ego-browser 中点击验证（已保存其余站点快照）"
+  osascript -e 'display notification "Bitrefill / Kryptomate / Loaded 触发人机验证，请在 ego-browser 中点击验证" with title "礼品卡监控"' >/dev/null 2>&1 || true
 elif [ "$SYNC_CODE" -ne 0 ]; then
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] 同步失败，退出码: $SYNC_CODE"
   exit "$SYNC_CODE"

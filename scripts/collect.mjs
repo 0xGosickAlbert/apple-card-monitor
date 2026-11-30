@@ -14,6 +14,10 @@ import { collectKeys4Coins } from "./providers/keys4coins.mjs";
 import { collectBitGift } from "./providers/bitgift.mjs";
 import { collectEneba } from "./providers/eneba.mjs";
 import { collectRecharge } from "./providers/recharge.mjs";
+import { collectInstantGaming } from "./providers/instantgaming.mjs";
+import { collectDriffle } from "./providers/driffle.mjs";
+import { collectTurgame } from "./providers/turgame.mjs";
+import { collectOyunfor } from "./providers/oyunfor.mjs";
 
 const ALL_SITES = [
   { id: "tamana", name: "Tamana", mode: "api", paymentType: "crypto" },
@@ -28,6 +32,11 @@ const ALL_SITES = [
   { id: "bitgift", name: "BitGift", mode: "ssr", paymentType: "crypto" },
   { id: "eneba", name: "Eneba", mode: "ssr", paymentType: "fiat" },
   { id: "recharge", name: "Recharge", mode: "ssr", paymentType: "fiat" },
+  { id: "instantgaming", name: "Instant Gaming", mode: "api", paymentType: "fiat" },
+  { id: "driffle", name: "Driffle", mode: "ssr", paymentType: "fiat" },
+  { id: "turgame", name: "Turgame", mode: "ssr", paymentType: "fiat" },
+  { id: "oyunfor", name: "Oyunfor", mode: "ssr", paymentType: "fiat" },
+  { id: "loaded", name: "Loaded", mode: "browser", paymentType: "fiat" },
 ];
 
 const SITE_META_MAP = new Map(ALL_SITES.map((s) => [s.id, s]));
@@ -96,6 +105,10 @@ export async function runCollect() {
     { id: "bitgift", fn: () => collectBitGift(rates) },
     { id: "eneba", fn: () => collectEneba(rates) },
     { id: "recharge", fn: () => collectRecharge(rates) },
+    { id: "instantgaming", fn: () => collectInstantGaming(rates) },
+    { id: "driffle", fn: () => collectDriffle(rates) },
+    { id: "turgame", fn: () => collectTurgame(rates) },
+    { id: "oyunfor", fn: () => collectOyunfor(rates) },
   ];
 
   const siteStats = {};
@@ -156,26 +169,31 @@ export async function runCollect() {
     };
   }
 
-  // 合并 Kryptomate 浏览器缓存数据
-  const kmCache = browserCache?.sites?.kryptomate;
-  const kmOffers = (kmCache?.offers?.length
-    ? kmCache.offers
-    : (prevLatest?.offers || []).filter((o) => o.siteId === "kryptomate")
-  )
-    .map((o) => ({ ...o, brand: o.brand || "apple" }))
-    .filter((o) => !isExcludedCountry(o.country, o.brand));
-  mergedOffers.push(...kmOffers);
-  siteStats.kryptomate = {
-    name: "Kryptomate",
-    paymentType: "crypto",
-    status: kmOffers.length ? "browser_cache" : "pending_browser_sync",
-    error: null,
-    offerCount: kmOffers.length,
-    countryCount: new Set(kmOffers.map((o) => o.country)).size,
-    byBrand: summarizeByBrand(kmOffers),
-    updatedAt: kmCache?.updatedAt || prevLatest?.sites?.kryptomate?.updatedAt || null,
-    elapsedMs: 0,
-  };
+  // 合并纯浏览器快照站点（Kryptomate / Loaded）
+  for (const bSite of [
+    { id: "kryptomate", name: "Kryptomate", paymentType: "crypto" },
+    { id: "loaded", name: "Loaded", paymentType: "fiat" },
+  ]) {
+    const cacheObj = browserCache?.sites?.[bSite.id];
+    const bOffers = (cacheObj?.offers?.length
+      ? cacheObj.offers
+      : (prevLatest?.offers || []).filter((o) => o.siteId === bSite.id)
+    )
+      .map((o) => ({ ...o, brand: o.brand || "apple" }))
+      .filter((o) => !isExcludedCountry(o.country, o.brand));
+    mergedOffers.push(...bOffers);
+    siteStats[bSite.id] = {
+      name: bSite.name,
+      paymentType: bSite.paymentType,
+      status: bOffers.length ? "browser_cache" : "pending_browser_sync",
+      error: null,
+      offerCount: bOffers.length,
+      countryCount: new Set(bOffers.map((o) => o.country)).size,
+      byBrand: summarizeByBrand(bOffers),
+      updatedAt: cacheObj?.updatedAt || prevLatest?.sites?.[bSite.id]?.updatedAt || null,
+      elapsedMs: 0,
+    };
+  }
 
   // 过滤无效报价并计算真实汇率比例 & 历史价格浮动
   const finalOffers = [];
@@ -279,7 +297,7 @@ export async function runCollect() {
 
   await fs.writeFile(path.join(DATA_DIR, "latest.json"), JSON.stringify(output), "utf8");
 
-  console.log("\n=== 12 大平台采集结果汇总 ===");
+  console.log(`\n=== ${ALL_SITES.length} 大平台采集结果汇总 ===`);
   for (const s of ALL_SITES) {
     const st = siteStats[s.id];
     const b = st.byBrand || {};

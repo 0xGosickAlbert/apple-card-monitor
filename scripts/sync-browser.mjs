@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { DATA_DIR, detectBrandSeries, isExcludedCountry, normalizeCountry, roundNum } from "./utils.mjs";
+import { COUNTRY_META, DATA_DIR, detectBrandSeries, isExcludedCountry, normalizeCountry, roundNum } from "./utils.mjs";
+import { fetchExchangeRates } from "./rates.mjs";
 import { runCollect } from "./collect.mjs";
 
 const CACHE_FILE = path.join(DATA_DIR, "browser-cache.json");
@@ -173,8 +174,117 @@ function parseBitrefillOffers(products, now) {
   return offers;
 }
 
+function parseLoadedPrice(rawPrice) {
+  const s = String(rawPrice || "").replace(/,/g, "").trim();
+  const m =
+    s.match(/(S\$|US\$|CA\$|A\$|HK\$|NT\$|£|€|\$|SGD|USD|GBP|EUR|CAD|AUD)\s*(\d+(?:\.\d+)?)/i) ||
+    s.match(/(\d+(?:\.\d+)?)\s*(GBP|EUR|USD|SGD|CAD|AUD|PLN|BRL|£|€|\$)/i);
+  if (!m) return null;
+  const firstIsNum = /^\d/.test(m[1]);
+  const val = Number(firstIsNum ? m[1] : m[2]);
+  const tok = String(firstIsNum ? m[2] : m[1]).toUpperCase();
+  if (!(val > 0)) return null;
+  const symMap = {
+    "£": "GBP",
+    "€": "EUR",
+    "$": "USD",
+    "US$": "USD",
+    "S$": "SGD",
+    "CA$": "CAD",
+    "A$": "AUD",
+    "HK$": "HKD",
+    "NT$": "TWD",
+  };
+  return { amount: val, currency: symMap[tok] || tok };
+}
+
+function parseLoadedOffers(rawItems, rates, now) {
+  const bestMap = new Map();
+  const dollarSet = new Set(["USD", "CAD", "AUD", "NZD", "HKD", "SGD", "TWD", "MXN"]);
+  for (const it of rawItems || []) {
+    const title = String(it?.title || "").trim();
+    const brand = detectBrandSeries(title);
+    if (!brand) continue;
+    if (/\d+\s*[-–]\s*\d+/.test(title)) continue;
+
+    let country = normalizeCountry("", title);
+    if (country === "WW") {
+      if (/\bUK\b|United Kingdom|£/i.test(title)) country = "GB";
+      else if (/\bUSA?\b|United States/i.test(title)) country = "US";
+      else if (/\bEU\b|Europe|€/i.test(title)) country = "EU";
+    }
+    if (!country || country === "WW" || isExcludedCountry(country, brand)) continue;
+
+    // 解析面值与面值币种
+    let fv = null;
+    let fvCur = null;
+    const mCode =
+      title.match(/\b(\d+(?:\.\d+)?)\s*(GBP|EUR|USD|CAD|AUD|PLN|BRL|HKD|JPY|SAR|AED|SGD|CHF|SEK|NOK|DKK)\b/i) ||
+      title.match(/\b(GBP|EUR|USD|CAD|AUD|PLN|BRL|HKD|JPY|SAR|AED|SGD|CHF|SEK|NOK|DKK)\s*(\d+(?:\.\d+)?)\b/i);
+    if (mCode) {
+      const n1 = /^\d/.test(mCode[1]);
+      fv = Number(n1 ? mCode[1] : mCode[2]);
+      fvCur = String(n1 ? mCode[2] : mCode[1]).toUpperCase();
+    } else {
+      const mSym = title.match(/(£|€|\$|¥)\s*(\d+(?:\.\d+)?)/) || title.match(/(\d+(?:\.\d+)?)\s*(£|€|\$|¥)/);
+      if (mSym) {
+        const n1 = /^\d/.test(mSym[1]);
+        fv = Number(n1 ? mSym[1] : mSym[2]);
+        const sym = n1 ? mSym[2] : mSym[1];
+        if (sym === "£") fvCur = "GBP";
+        else if (sym === "€") fvCur = "EUR";
+        else if (sym === "¥") fvCur = "JPY";
+        else {
+          const metaCur = COUNTRY_META[country]?.currency;
+          fvCur = dollarSet.has(metaCur) ? metaCur : "USD";
+        }
+      }
+    }
+    if (!(fv > 0) || !fvCur) continue;
+
+    const p = parseLoadedPrice(it.priceText);
+    if (!p) continue;
+    const payRate = p.currency === "USD" ? 1 : rates[p.currency];
+    const fvRate = fvCur === "USD" ? 1 : rates[fvCur];
+    if (!(payRate > 0) || !(fvRate > 0)) continue;
+
+    const payUsd = p.amount / payRate;
+    const officialUsd = fv / fvRate;
+    const ratio = payUsd / officialUsd;
+    if (ratio < 0.55 || ratio > 1.65) continue;
+
+    const dedupKey = `${brand}|${country}|${fvCur}|${fv}`;
+    const existing = bestMap.get(dedupKey);
+    const inStock = it.inStock !== false;
+    if (existing) {
+      if (existing.inStock && !inStock) continue;
+      if (existing.inStock === inStock && payUsd >= existing.payUsd) continue;
+    }
+
+    bestMap.set(dedupKey, {
+      siteId: "loaded",
+      siteName: "Loaded",
+      paymentType: "fiat",
+      brand,
+      country,
+      currency: fvCur,
+      type: "fixed",
+      faceValue: roundNum(fv, 2),
+      minFaceValue: null,
+      maxFaceValue: null,
+      step: 1,
+      payUsd: roundNum(payUsd, 4),
+      unitPayUsd: null,
+      inStock,
+      url: it.url || "https://www.loaded.com/",
+      updatedAt: now,
+    });
+  }
+  return [...bestMap.values()];
+}
+
 async function main() {
-  console.log("正在启动 ego-browser 采集 Kryptomate 与 Bitrefill 全球 Apple / PlayStation / Xbox / Steam 礼品卡...");
+  console.log("正在启动 ego-browser 采集 Kryptomate、Bitrefill 与 Loaded 全球礼品卡...");
   await fs.rm(TMP_RESULT_FILE, { force: true }).catch(() => {});
 
   const browserScript = `
@@ -182,7 +292,7 @@ const fs = await import("node:fs/promises");
 const TMP_FILE = ${JSON.stringify(TMP_RESULT_FILE)};
 const task = await taskSpace("apple-monitor-sync-" + Date.now());
 const page = task.page("p1");
-const out = { handoff: null, kmCards: [], brProducts: [], errors: [] };
+const out = { handoff: null, kmCards: [], brProducts: [], loadedItems: [], errors: [] };
 
 async function isCfChallenge(targetPage = page) {
   const title = await targetPage.title().catch(() => "");
@@ -299,9 +409,55 @@ try {
   out.errors.push("BR: " + e.message);
 }
 
+// 3. 采集 Loaded（原 CDKeys，带 CF 盾；若触发验证不丢弃前面已采到的 KM/BR 快照）
+try {
+  const ldPage = await task.newPage();
+  const loadedUrls = [
+    "https://www.loaded.com/playstation-network-psn/psn-cards",
+    "https://www.loaded.com/xbox-live/gift-cards-points",
+    "https://www.loaded.com/top-ups/steam",
+  ];
+  let ldBlocked = false;
+  for (const lUrl of loadedUrls) {
+    await ldPage.goto(lUrl, { waitUntil: "domcontentloaded", timeout: 22000 }).catch(() => {});
+    await ldPage.waitForTimeout(2500);
+    if (await isCfChallenge(ldPage)) {
+      ldBlocked = true;
+      break;
+    }
+    const items = await ldPage.evaluate(() => {
+      const results = [];
+      const cards = document.querySelectorAll(".product-item, .product-item-info, [data-container='product-grid'], article");
+      for (const el of cards) {
+        const a = el.querySelector("a.product-item-link, a[href*='loaded.com/'], a[href]");
+        const title = (a?.getAttribute("title") || a?.innerText || el.querySelector("h2, h3, .product-item-name")?.innerText || "").replace(/\s+/g, " ").trim();
+        const priceEl = el.querySelector("[data-price-type='finalPrice'] .price, .special-price .price, .price");
+        const priceText = (priceEl?.innerText || "").replace(/\s+/g, " ").trim();
+        const url = a?.href || "";
+        const txt = (el.innerText || "").toLowerCase();
+        const inStock = !/out of stock|sold out/i.test(txt);
+        if (title && priceText) {
+          results.push({ title, priceText, url, inStock });
+        }
+      }
+      return results;
+    }).catch(() => []);
+    for (const it of items) out.loadedItems.push(it);
+  }
+  if (ldBlocked) {
+    await task.handOff();
+    out.handoff = { site: "Loaded", spaceId: task.spaceId };
+    await fs.writeFile(TMP_FILE, JSON.stringify(out), "utf8");
+    console.log("HANDOFF_LOADED");
+    process.exit(0);
+  }
+} catch (e) {
+  out.errors.push("LD: " + e.message);
+}
+
 await task.finish({ keep: [] });
 await fs.writeFile(TMP_FILE, JSON.stringify(out), "utf8");
-console.log("SYNC_BROWSER_OK", { km: out.kmCards.length, br: out.brProducts.length });
+console.log("SYNC_BROWSER_OK", { km: out.kmCards.length, br: out.brProducts.length, ld: out.loadedItems.length });
 `;
 
   const res = await runEgoBrowserScript(browserScript);
@@ -313,24 +469,16 @@ console.log("SYNC_BROWSER_OK", { km: out.kmCards.length, br: out.brProducts.leng
     process.exit(1);
   }
   await fs.rm(TMP_RESULT_FILE, { force: true }).catch(() => {});
-  if (payload.handoff) {
-    console.error(
-      `\n[需要手动过盾] ${payload.handoff.site} 触发了 Cloudflare 真人验证（ego-browser 空间 #${payload.handoff.spaceId} 已切换给您），请在浏览器中点击完成验证后重新运行 npm run sync:browser。`
-    );
-    process.exit(2);
-  }
 
   if (payload.errors?.length) {
     console.warn("浏览器采集告警:", payload.errors);
   }
 
   const now = new Date().toISOString();
+  const rateInfo = await fetchExchangeRates().catch(() => ({ rates: { EUR: 0.9143, GBP: 0.7634, SGD: 1.2907 } }));
   const kmOffers = parseKryptomateOffers(payload.kmCards, now);
   const brOffers = parseBitrefillOffers(payload.brProducts, now);
-
-  console.log(
-    `浏览器采集完成: Kryptomate ${payload.kmCards.length} 国 / ${kmOffers.length} 条报价 | Bitrefill ${payload.brProducts.length} 国 / ${brOffers.length} 条报价`
-  );
+  const ldOffers = parseLoadedOffers(payload.loadedItems, rateInfo.rates || {}, now);
 
   await fs.mkdir(DATA_DIR, { recursive: true });
   let prevCache = { sites: {} };
@@ -340,16 +488,29 @@ console.log("SYNC_BROWSER_OK", { km: out.kmCards.length, br: out.brProducts.leng
     // 忽略首次不存在
   }
 
-  const nextCache = {
-    updatedAt: now,
-    sites: {
-      ...(prevCache.sites || {}),
-      ...(kmOffers.length ? { kryptomate: { updatedAt: now, offers: kmOffers } } : {}),
-      ...(brOffers.length ? { bitrefill: { updatedAt: now, offers: brOffers } } : {}),
-    },
-  };
+  if (kmOffers.length || brOffers.length || ldOffers.length) {
+    const nextCache = {
+      updatedAt: now,
+      sites: {
+        ...(prevCache.sites || {}),
+        ...(kmOffers.length ? { kryptomate: { updatedAt: now, offers: kmOffers } } : {}),
+        ...(brOffers.length ? { bitrefill: { updatedAt: now, offers: brOffers } } : {}),
+        ...(ldOffers.length ? { loaded: { updatedAt: now, offers: ldOffers } } : {}),
+      },
+    };
+    await fs.writeFile(CACHE_FILE, JSON.stringify(nextCache), "utf8");
+    console.log(
+      `浏览器采集完成: Kryptomate ${payload.kmCards?.length || 0} 国 / ${kmOffers.length} 条 | Bitrefill ${payload.brProducts?.length || 0} 国 / ${brOffers.length} 条 | Loaded ${ldOffers.length} 条`
+    );
+  }
 
-  await fs.writeFile(CACHE_FILE, JSON.stringify(nextCache), "utf8");
+  if (payload.handoff) {
+    console.error(
+      `\n[需要手动过盾] ${payload.handoff.site} 触发了 Cloudflare 真人验证（ego-browser 空间 #${payload.handoff.spaceId} 已切换给您），请在浏览器中点击完成验证后重新运行 npm run sync:browser。`
+    );
+    process.exit(2);
+  }
+
   if (!process.argv.includes("--only-cache")) {
     await runCollect();
   }

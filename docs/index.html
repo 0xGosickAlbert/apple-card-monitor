@@ -549,10 +549,10 @@
     <!-- 比价排行榜 -->
     <section class="offer-list" id="offerList"></section>
 
-    <!-- 12大平台状态总览 -->
+    <!-- 监控平台状态总览 -->
     <section class="panel" style="margin-top: 16px;">
       <div class="panel-header">
-        <span class="panel-title">3. 监控站点覆盖状态（共 12 家）</span>
+        <span class="panel-title" id="siteCountTitle">3. 监控站点覆盖状态</span>
         <span class="panel-sub" id="totalStats">-</span>
       </div>
       <div class="status-grid" id="statusGrid"></div>
@@ -993,6 +993,8 @@
       const grid = document.getElementById("statusGrid");
       const sites = appData?.sites || {};
       const entries = Object.entries(sites);
+      const titleEl = document.getElementById("siteCountTitle");
+      if (titleEl) titleEl.textContent = `3. 监控站点覆盖状态（共 ${entries.length} 家）`;
       const allOffers = getAllOffers();
       const brandOffers = getBrandOffers();
       const curBrand = BRAND_META.find((b) => b.id === selectedBrand);
