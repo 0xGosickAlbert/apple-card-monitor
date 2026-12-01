@@ -24,19 +24,24 @@
     }
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      overflow-x: hidden;
+      width: 100%;
+    }
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
       background: var(--bg);
       color: var(--text);
       line-height: 1.45;
-      padding-bottom: 48px;
+      padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
     }
 
     .container {
-      max-width: 920px;
+      width: 100%;
+      max-width: 1080px;
       margin: 0 auto;
-      padding: 12px 14px;
+      padding: 14px max(14px, env(safe-area-inset-left, 0px)) 14px max(14px, env(safe-area-inset-right, 0px));
     }
 
     /* 顶部栏 */
@@ -48,10 +53,11 @@
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border);
-      padding: 10px 14px;
+      padding: 10px max(14px, env(safe-area-inset-right, 0px)) 10px max(14px, env(safe-area-inset-left, 0px));
     }
     .topbar-inner {
-      max-width: 920px;
+      width: 100%;
+      max-width: 1080px;
       margin: 0 auto;
       display: flex;
       align-items: center;
@@ -318,6 +324,107 @@
     }
     .fx-banner strong { color: #1e40af; }
 
+    /* Apple 系列合并参考售价卡片 */
+    .ref-price-box {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: stretch;
+      justify-content: space-between;
+      gap: 10px 14px;
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: #ffffff;
+      border: 1px solid #fecaca;
+      margin-bottom: 12px;
+      box-shadow: var(--shadow);
+    }
+    .margin-factor-box {
+      flex: 1 1 220px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 9px;
+      background: #f9fafb;
+      border: 1px solid var(--border);
+    }
+    .margin-factor-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .margin-factor-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .margin-factor-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .margin-factor-input {
+      width: 96px;
+      height: 42px;
+      padding: 6px 10px;
+      border: 1.5px solid #d1d5db;
+      border-radius: 9px;
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--text);
+      text-align: center;
+      background: #ffffff;
+      outline: none;
+      transition: all 0.15s;
+    }
+    .margin-factor-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.12);
+    }
+    .ref-price-right-col {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 8px;
+      margin-left: auto;
+    }
+    .ref-price-value {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      color: #dc2626;
+      white-space: nowrap;
+    }
+    .ref-price-bottom {
+      display: flex;
+      justify-content: flex-end;
+    }
+    .ref-price-margin {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 2px;
+      padding: 3px 9px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--green-soft);
+      color: var(--green);
+      border: 1px solid #a7f3d0;
+    }
+    .ref-price-margin.neg {
+      background: var(--red-soft);
+      color: var(--red);
+      border-color: #fecaca;
+    }
+    .ref-margin-detail {
+      font-weight: 500;
+      opacity: 0.9;
+    }
+
     /* 比价列表 */
     .offer-list {
       display: flex;
@@ -467,9 +574,130 @@
       font-size: 12px;
     }
 
-    @media (max-width: 520px) {
+    /* 桌面宽屏自适应 */
+    @media (min-width: 1024px) {
+      .container {
+        padding: 18px 24px;
+      }
+      .topbar {
+        padding: 12px 24px;
+      }
+      .ref-price-box {
+        flex-wrap: nowrap;
+      }
+      .status-grid {
+        grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+      }
+    }
+
+    /* 平板与中等视口自适应 */
+    @media (max-width: 820px) {
+      .topbar-inner {
+        flex-wrap: wrap;
+      }
+      .topbar-actions {
+        width: 100%;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      .ref-price-box {
+        flex-direction: column;
+        gap: 10px;
+      }
+      .margin-factor-box {
+        flex: none;
+        width: 100%;
+      }
+      .ref-price-right-col {
+        width: 100%;
+        margin-left: 0;
+        align-items: flex-end;
+        border-top: 1px dashed #fecaca;
+        padding-top: 8px;
+      }
+    }
+
+    /* 手机端浏览器自适应 */
+    @media (max-width: 640px) {
+      .container {
+        padding: 10px max(10px, env(safe-area-inset-right, 0px)) 10px max(10px, env(safe-area-inset-left, 0px));
+      }
+      .topbar {
+        padding: 9px max(10px, env(safe-area-inset-right, 0px)) 9px max(10px, env(safe-area-inset-left, 0px));
+      }
+      .brand h1 {
+        font-size: 15.5px;
+      }
+      .brand .meta {
+        font-size: 11px;
+      }
+      .btn-action {
+        padding: 6px 9px;
+        font-size: 12px;
+      }
+      .seg button {
+        padding: 5px 9px;
+        font-size: 12px;
+      }
+      .brand-tabs {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+      }
+      .brand-tab {
+        padding: 9px 10px;
+      }
+      .brand-tab .b-title {
+        font-size: 13.5px;
+      }
+      .panel {
+        padding: 12px;
+      }
+      .search-box,
+      .custom-denom input {
+        font-size: 16px;
+      }
+      .custom-denom input {
+        flex: 1 1 120px;
+        width: auto;
+      }
+      .chip {
+        padding: 6px 9px;
+        font-size: 12.5px;
+      }
+      .denom-btn {
+        padding: 6px 10px;
+        font-size: 12.5px;
+      }
+      .fx-banner {
+        padding: 10px 12px;
+        font-size: 12.5px;
+      }
+      .ref-price-box {
+        padding: 10px 12px;
+      }
+      .margin-factor-box {
+        padding: 8px 12px;
+      }
+      .margin-factor-title {
+        font-size: 14px;
+      }
+      .margin-factor-input {
+        width: 88px;
+        height: 38px;
+        font-size: 17px;
+      }
+      .ref-price-value {
+        font-size: 25px;
+      }
+      .ref-price-margin {
+        font-size: 11.5px;
+        line-height: 1.4;
+        justify-content: flex-end;
+        text-align: right;
+      }
       .offer-card {
         grid-template-columns: 1fr;
+        padding: 12px;
       }
       .offer-right {
         flex-direction: row;
@@ -477,16 +705,24 @@
         align-items: center;
         border-top: 1px dashed var(--border);
         padding-top: 8px;
+        text-align: left;
       }
-      .brand h1 { font-size: 15.5px; }
-      .brand-tabs { gap: 7px; }
-      .brand-tab { padding: 9px 10px; }
-      .brand-tab .b-title { font-size: 13px; }
+      .pay-price {
+        font-size: 18.5px;
+      }
+      .status-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
     }
-    @media (max-width: 600px) {
-      .topbar-inner { flex-wrap: wrap; }
-      .topbar-actions { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
-      .brand-tabs { grid-template-columns: repeat(2, 1fr); }
+
+    /* 超小屏手机自适应 */
+    @media (max-width: 380px) {
+      .status-grid {
+        grid-template-columns: 1fr;
+      }
+      .topbar-actions {
+        gap: 6px;
+      }
     }
   </style>
 </head>
@@ -544,6 +780,31 @@
     <!-- 真实汇率参考横幅 -->
     <div class="fx-banner" id="fxBanner">
       <span>正在计算真实国际汇率基准...</span>
+    </div>
+
+    <!-- Apple 系列参考售价框（含利润系数与真实净利率） -->
+    <div class="ref-price-box" id="refPriceBox" style="display: none;">
+      <div class="margin-factor-box" id="marginFactorBox">
+        <div class="margin-factor-meta">
+          <div class="margin-factor-title">【利润系数】</div>
+          <div class="margin-factor-sub" id="marginFactorCountry">全规格生效</div>
+        </div>
+        <input
+          type="number"
+          id="marginFactorInput"
+          class="margin-factor-input"
+          step="0.01"
+          min="0.01"
+          placeholder="1.17"
+          aria-label="当前国家利润系数"
+          oninput="onMarginFactorInput(this.value)"
+          onblur="onMarginFactorBlur(this)"
+        />
+      </div>
+      <div class="ref-price-right-col">
+        <div class="ref-price-value" id="refPriceValue"></div>
+        <div class="ref-price-bottom" id="refPriceMarginWrap"></div>
+      </div>
     </div>
 
     <!-- 比价排行榜 -->
@@ -633,12 +894,32 @@
       }
     }
 
+    function isExcludedSiteBrand(siteId, brand) {
+      return siteId === "instantgaming" && (brand || "apple") === "apple";
+    }
+
+    // Driffle 结账实际支付校准（按波兰 20 PLN 实测：$5.042 → 小计 $5.70 → 服务费 $0.79 → 实付 $6.50）
+    const DRIFFLE_SUBTOTAL_FACTOR = 1.1305;
+    const DRIFFLE_SERVICE_FEE_RATE = 0.0665;
+    const DRIFFLE_FIXED_FEE_USD = 0.42;
+
+    function normalizeOfferPrice(o) {
+      if (o.siteId === "driffle" && !o.priceAdjusted && o.type === "fixed" && Number(o.payUsd) > 0) {
+        const adjustedUsd = Number(o.payUsd) * DRIFFLE_SUBTOTAL_FACTOR * (1 + DRIFFLE_SERVICE_FEE_RATE) + DRIFFLE_FIXED_FEE_USD;
+        return { ...o, payUsd: Number(adjustedUsd.toFixed(4)), priceAdjusted: true };
+      }
+      return o;
+    }
+
     function getAllOffers() {
       const base = appData?.offers || [];
       const extra = getLocalImportedOffers();
-      if (!extra.length) return base;
-      const extraSites = new Set(extra.map((o) => o.siteId));
-      return [...base.filter((o) => !extraSites.has(o.siteId)), ...extra];
+      const merged = !extra.length
+        ? base
+        : [...base.filter((o) => !new Set(extra.map((e) => e.siteId)).has(o.siteId)), ...extra];
+      return merged
+        .filter((o) => !isExcludedSiteBrand(o.siteId, o.brand))
+        .map(normalizeOfferPrice);
     }
 
     function getBrandOffers(brand = selectedBrand) {
@@ -825,14 +1106,68 @@
       renderOffers();
     }
 
+    const DEFAULT_APPLE_MARGIN = 1.17;
+    const APPLE_MARGIN_STORAGE_KEY = "apple_margin_factors";
+
+    function getCountryMarginMap() {
+      try {
+        const raw = localStorage.getItem(APPLE_MARGIN_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function getCountryMargin(countryCode) {
+      const map = getCountryMarginMap();
+      const v = Number(map[countryCode]);
+      return Number.isFinite(v) && v > 0 ? v : DEFAULT_APPLE_MARGIN;
+    }
+
+    function saveCountryMargin(countryCode, val) {
+      if (!countryCode) return;
+      const map = getCountryMarginMap();
+      if (val === null || val === undefined) {
+        delete map[countryCode];
+      } else {
+        map[countryCode] = val;
+      }
+      localStorage.setItem(APPLE_MARGIN_STORAGE_KEY, JSON.stringify(map));
+    }
+
+    function onMarginFactorInput(rawVal) {
+      const num = Number(rawVal);
+      if (Number.isFinite(num) && num > 0) {
+        saveCountryMargin(selectedCountry, num);
+        renderOffers();
+      }
+    }
+
+    function onMarginFactorBlur(inputEl) {
+      const num = Number(inputEl.value);
+      if (!Number.isFinite(num) || num <= 0) {
+        inputEl.value = getCountryMargin(selectedCountry);
+      }
+    }
+
     function renderOffers() {
       const listEl = document.getElementById("offerList");
       const fxBanner = document.getElementById("fxBanner");
+      const refPriceBox = document.getElementById("refPriceBox");
+      const refPriceValueEl = document.getElementById("refPriceValue");
+      const refPriceMarginWrap = document.getElementById("refPriceMarginWrap");
+      const hideRefPriceBox = () => {
+        if (refPriceBox) refPriceBox.style.display = "none";
+        if (refPriceValueEl) refPriceValueEl.textContent = "";
+        if (refPriceMarginWrap) refPriceMarginWrap.innerHTML = "";
+      };
       const fv = Number(selectedFaceValue);
       const cur = selectedCurrency;
       const rate = cur === "USD" || cur === "USDT" ? 1 : appData?.rateInfo?.rates?.[cur];
 
       if (!(fv > 0) || !(rate > 0)) {
+        hideRefPriceBox();
         fxBanner.innerHTML = "<span>请选择国家与面值以查看比价</span>";
         listEl.innerHTML = `<div class="panel empty">暂无该国汇率或报价数据</div>`;
         return;
@@ -867,6 +1202,7 @@
       });
 
       if (!candidates.length) {
+        hideRefPriceBox();
         listEl.innerHTML = `<div class="panel empty">暂无平台提供 <b>${fv} ${cur}</b> 的报价，请尝试点击上方其他标准面值按钮。</div>`;
         return;
       }
@@ -887,6 +1223,32 @@
       const inStockList = computed.filter((x) => x.inStock);
       const bestOffer = inStockList[0] || computed[0];
       const secondOffer = inStockList[1];
+
+      // 仅在 Apple 系列（全部国家/地区）显示合并后的参考售价卡片
+      if (refPriceBox && selectedBrand === "apple" && bestOffer) {
+        const marginFactor = getCountryMargin(selectedCountry);
+        const bestDisplayUsd = Number(bestOffer.calcPayUsd.toFixed(2));
+        const costCny = bestDisplayUsd * cnyRate;
+        const refPriceCny = bestDisplayUsd * marginFactor * cnyRate;
+        const platformFeeRate = 0.016;
+        const platformFeeCny = refPriceCny * platformFeeRate;
+        const netProfitCny = refPriceCny - costCny - platformFeeCny;
+        const grossMarginPct = refPriceCny > 0 ? ((refPriceCny - costCny) / refPriceCny) * 100 : 0;
+        const realNetMarginPct = grossMarginPct - platformFeeRate * 100;
+        const marginCountryEl = document.getElementById("marginFactorCountry");
+        const marginInputEl = document.getElementById("marginFactorInput");
+        if (marginCountryEl) marginCountryEl.textContent = `${cMeta.name} · 全规格生效`;
+        if (marginInputEl && document.activeElement !== marginInputEl) {
+          marginInputEl.value = marginFactor;
+        }
+        if (refPriceValueEl) refPriceValueEl.textContent = `¥${refPriceCny.toFixed(2)}`;
+        if (refPriceMarginWrap) {
+          refPriceMarginWrap.innerHTML = `<span class="ref-price-margin ${realNetMarginPct < 0 ? "neg" : ""}">真实净利率 ${realNetMarginPct.toFixed(2)}%（净利润 ¥${netProfitCny.toFixed(2)}）<span class="ref-margin-detail">=净利率 ${grossMarginPct.toFixed(2)}%-1.6%（平台费 ¥${platformFeeCny.toFixed(2)}）</span></span>`;
+        }
+        refPriceBox.style.display = "flex";
+      } else {
+        hideRefPriceBox();
+      }
 
       listEl.innerHTML = computed
         .map((o, idx) => {
@@ -928,9 +1290,11 @@
           const feeBadge =
             o.siteId === "eneba"
               ? `<span class="badge badge-fee">不含结账服务费</span>`
-              : o.siteId === "keys4coins"
-                ? `<span class="badge badge-fee">主流加密币</span>`
-                : "";
+              : o.siteId === "driffle"
+                ? `<span class="badge badge-fee">含估算结账服务费</span>`
+                : o.siteId === "keys4coins"
+                  ? `<span class="badge badge-fee">主流加密币</span>`
+                  : "";
           const staleLabel = getStaleSnapshotLabel(o.siteId, o.updatedAt);
           const staleBadge = staleLabel ? `<span class="badge badge-stale">⚠️ 旧快照（${staleLabel}）</span>` : "";
           const saveTip = saveVsSecond > 0.005 ? `<span style="color:var(--green);font-weight:600;">比第2名省 ${fmtMoney(saveVsSecond)}</span>` : "";
@@ -1013,9 +1377,10 @@
 
       grid.innerHTML = entries
         .map(([id, st]) => {
+          const excluded = isExcludedSiteBrand(id, selectedBrand);
           const brandStat = st.byBrand?.[selectedBrand];
-          const bCountries = brandStat ? brandStat.countryCount : st.countryCount;
-          const bOffers = brandStat ? brandStat.offerCount : st.offerCount;
+          const bCountries = excluded ? 0 : (brandStat ? brandStat.countryCount : st.countryCount);
+          const bOffers = excluded ? 0 : (brandStat ? brandStat.offerCount : st.offerCount);
           const ok = bOffers > 0;
           const staleLabel = getStaleSnapshotLabel(id, st.updatedAt);
           const dotClass = ok ? (st.status === "stale_cache" || staleLabel ? "dot-warn" : "dot-ok") : (st.offerCount > 0 ? "dot-warn" : "dot-err");

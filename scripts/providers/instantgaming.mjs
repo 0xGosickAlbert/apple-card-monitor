@@ -87,7 +87,7 @@ export async function collectInstantGaming(rates = {}) {
   for (const h of hits) {
     const name = String(h.name || "").trim();
     const brand = detectBrandSeries(name);
-    if (!brand) continue;
+    if (!brand || brand === "apple") continue;
 
     const country = parseRegion(h.region, name);
     if (!country || country === "WW" || isExcludedCountry(country, brand)) continue;

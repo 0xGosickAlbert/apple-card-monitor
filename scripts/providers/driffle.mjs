@@ -2,6 +2,10 @@ import { detectBrandSeries, fetchText, isExcludedCountry, mapLimit, normalizeCou
 
 const SITE_ID = "driffle";
 const SITE_NAME = "Driffle";
+// Driffle 列表页价格不含推荐卖家差价与结账服务费（按波兰 20 PLN 实测：$5.042 → 小计 $5.70 → 服务费 $0.79 → 实付 $6.50 校准）
+const DRIFFLE_SUBTOTAL_FACTOR = 1.1305;
+const DRIFFLE_SERVICE_FEE_RATE = 0.0665;
+const DRIFFLE_FIXED_FEE_USD = 0.42;
 
 const QUERIES = [
   "Apple Gift Card",
@@ -106,13 +110,15 @@ export async function collectDriffle(rates = {}) {
 
     const priceEur = Number(p.price);
     if (!(priceEur > 0)) continue;
-    const payUsd = priceEur / eurRate;
+    const rawPayUsd = priceEur / eurRate;
 
     const curRate = currency === "USD" ? 1 : rates[currency];
     if (!(curRate > 0)) continue;
     const officialUsd = faceValue / curRate;
-    const ratio = payUsd / officialUsd;
-    if (ratio < 0.55 || ratio > 1.65) continue;
+    const rawRatio = rawPayUsd / officialUsd;
+    if (rawRatio < 0.55 || rawRatio > 1.65) continue;
+
+    const payUsd = rawPayUsd * DRIFFLE_SUBTOTAL_FACTOR * (1 + DRIFFLE_SERVICE_FEE_RATE) + DRIFFLE_FIXED_FEE_USD;
 
     const inStock = p.outOfStock === true ? false : true;
     const url = p.slug ? `https://driffle.com/${p.slug}` : "https://driffle.com/store";
@@ -135,6 +141,7 @@ export async function collectDriffle(rates = {}) {
       step: 1,
       payUsd: roundNum(payUsd, 4),
       unitPayUsd: null,
+      priceAdjusted: true,
       inStock,
       url,
       updatedAt: now,
