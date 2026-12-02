@@ -1,4 +1,4 @@
-import { detectBrandSeries, fetchJson, isExcludedCountry, mapLimit, normalizeCountry, roundNum } from "../utils.mjs";
+import { COUNTRY_META, detectBrandSeries, fetchJson, isExcludedCountry, mapLimit, normalizeCountry, roundNum } from "../utils.mjs";
 
 const SITE_ID = "cryptorefills";
 const SITE_NAME = "CryptoRefills";
@@ -61,6 +61,11 @@ export async function collectCryptoRefills(rates = {}) {
                 const fvCur = String(
                   p.face_value?.currency_code || p.range?.currency || "USD"
                 ).toUpperCase();
+                // Apple 礼品卡严格锁国锁币，过滤掉 CryptoRefills 偶发混入的错国跨币种脏商品（如新西兰混入 500 EUR）
+                const expectedCur = COUNTRY_META[country]?.currency;
+                if (brandSeries === "apple" && expectedCur && fvCur !== expectedCur) {
+                  continue;
+                }
 
                 if (p.is_dynamic && p.range) {
                   const minFV = Number(p.range.min);

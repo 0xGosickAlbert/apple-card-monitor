@@ -1020,11 +1020,36 @@
       renderOffers();
     }
 
+    function pickPrimaryCurrency(offers, fallbackCur) {
+      const stats = new Map();
+      for (const o of offers) {
+        const cur = o.currency;
+        if (!cur) continue;
+        let st = stats.get(cur);
+        if (!st) {
+          st = { cur, inStockSites: new Set(), allSites: new Set(), count: 0 };
+          stats.set(cur, st);
+        }
+        st.allSites.add(o.siteId);
+        if (o.inStock) st.inStockSites.add(o.siteId);
+        st.count++;
+      }
+      const ranked = [...stats.values()].sort(
+        (a, b) =>
+          b.inStockSites.size - a.inStockSites.size ||
+          b.allSites.size - a.allSites.size ||
+          b.count - a.count ||
+          (b.cur === fallbackCur ? 1 : 0) - (a.cur === fallbackCur ? 1 : 0)
+      );
+      return ranked[0]?.cur || fallbackCur || "USD";
+    }
+
     function renderDenoms() {
       const cOffers = getBrandOffers().filter((o) => o.country === selectedCountry);
       const curList = [...new Set(cOffers.map((o) => o.currency))];
       if (!selectedCurrency || !curList.includes(selectedCurrency)) {
-        selectedCurrency = curList[0] || "USD";
+        const metaCur = appData?.countries?.[selectedCountry]?.currency;
+        selectedCurrency = pickPrimaryCurrency(cOffers, metaCur);
       }
 
       const curOffers = cOffers.filter((o) => o.currency === selectedCurrency);

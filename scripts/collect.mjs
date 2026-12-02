@@ -259,12 +259,31 @@ export async function runCollect() {
   for (const cc of [...countrySet].sort()) {
     const meta = COUNTRY_META[cc] || { name: cc, en: cc, flag: "🏳️", currency: "USD" };
     const cOffers = finalOffers.filter((o) => o.country === cc);
+    const curStats = new Map();
+    for (const o of cOffers) {
+      let st = curStats.get(o.currency);
+      if (!st) {
+        st = { cur: o.currency, inStockSites: new Set(), allSites: new Set(), count: 0 };
+        curStats.set(o.currency, st);
+      }
+      st.allSites.add(o.siteId);
+      if (o.inStock) st.inStockSites.add(o.siteId);
+      st.count++;
+    }
+    const primaryCur =
+      [...curStats.values()].sort(
+        (a, b) =>
+          b.inStockSites.size - a.inStockSites.size ||
+          b.allSites.size - a.allSites.size ||
+          b.count - a.count ||
+          (b.cur === meta.currency ? 1 : 0) - (a.cur === meta.currency ? 1 : 0)
+      )[0]?.cur || meta.currency;
     countries[cc] = {
       code: cc,
       name: meta.name,
       en: meta.en,
       flag: meta.flag,
-      currency: cOffers[0]?.currency || meta.currency,
+      currency: primaryCur,
       offerCount: cOffers.length,
       siteCount: new Set(cOffers.map((o) => o.siteId)).size,
     };
