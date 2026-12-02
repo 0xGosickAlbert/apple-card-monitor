@@ -10,7 +10,6 @@ import { collectTokenstore } from "./providers/tokenstore.mjs";
 import { collectCoinGate } from "./providers/coingate.mjs";
 import { collectByteTopup } from "./providers/bytetopup.mjs";
 import { collectBitrefillApi } from "./providers/bitrefill.mjs";
-import { collectKeys4Coins } from "./providers/keys4coins.mjs";
 import { collectBitGift } from "./providers/bitgift.mjs";
 import { collectEneba } from "./providers/eneba.mjs";
 import { collectRecharge } from "./providers/recharge.mjs";
@@ -28,7 +27,6 @@ const ALL_SITES = [
   { id: "bytetopup", name: "ByteTopup", mode: "ssr", paymentType: "crypto" },
   { id: "bitrefill", name: "Bitrefill", mode: "api+browser", paymentType: "crypto" },
   { id: "kryptomate", name: "Kryptomate", mode: "browser", paymentType: "crypto" },
-  { id: "keys4coins", name: "Keys4Coins", mode: "api", paymentType: "crypto" },
   { id: "bitgift", name: "BitGift", mode: "ssr", paymentType: "crypto" },
   { id: "eneba", name: "Eneba", mode: "ssr", paymentType: "fiat" },
   { id: "recharge", name: "Recharge", mode: "ssr", paymentType: "fiat" },
@@ -101,7 +99,6 @@ export async function runCollect() {
     { id: "coingate", fn: () => collectCoinGate(rates) },
     { id: "bytetopup", fn: () => collectByteTopup(rates) },
     { id: "bitrefill", fn: () => collectBitrefillApi(rates) },
-    { id: "keys4coins", fn: () => collectKeys4Coins(rates) },
     { id: "bitgift", fn: () => collectBitGift(rates) },
     { id: "eneba", fn: () => collectEneba(rates) },
     { id: "recharge", fn: () => collectRecharge(rates) },

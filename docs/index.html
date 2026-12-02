@@ -1292,9 +1292,7 @@
               ? `<span class="badge badge-fee">不含结账服务费</span>`
               : o.siteId === "driffle"
                 ? `<span class="badge badge-fee">含估算结账服务费</span>`
-                : o.siteId === "keys4coins"
-                  ? `<span class="badge badge-fee">主流加密币</span>`
-                  : "";
+                : "";
           const staleLabel = getStaleSnapshotLabel(o.siteId, o.updatedAt);
           const staleBadge = staleLabel ? `<span class="badge badge-stale">⚠️ 旧快照（${staleLabel}）</span>` : "";
           const saveTip = saveVsSecond > 0.005 ? `<span style="color:var(--green);font-weight:600;">比第2名省 ${fmtMoney(saveVsSecond)}</span>` : "";
