@@ -43,12 +43,25 @@ export async function collectTamana() {
         if (isExcludedCountry(country, brandItem.brandSeries)) return;
         const products = detail?.products || [];
 
+        const brandCurrency = String(detail?.currencyCode || brandItem.currencyCode || "").toUpperCase();
         for (const p of products) {
-          const currency = String(p.currencyCode || brandItem.currencyCode || "USD").toUpperCase();
-          const rate = Number(p.defaultCurrencyRate) || 1; // 1 USD = rate * currency
+          const rate = Number(p.defaultCurrencyRate) || 1; // 1 USD = rate * p.currencyCode
           const minFV = Number(p.minFaceValue);
           const maxFV = Number(p.maxFaceValue);
           const minPrice = Number(p.minPrice);
+          let currency = String(p.currencyCode || brandCurrency || "USD").toUpperCase();
+          // 部分国家（如俄罗斯 RU）API 中 minPrice 以 USD 结算、p.currencyCode 为 USD，
+          // 但 minFaceValue 为本地面值（如 900 RUB），需恢复为品牌真实面值币种
+          if (
+            currency === "USD" &&
+            brandCurrency &&
+            brandCurrency !== "USD" &&
+            minFV > 0 &&
+            minPrice > 0 &&
+            minPrice / minFV < 0.5
+          ) {
+            currency = brandCurrency;
+          }
           const stockCount =
             p.stockCount !== null && p.stockCount !== undefined && Number.isFinite(Number(p.stockCount))
               ? Math.max(0, Math.floor(Number(p.stockCount)))
