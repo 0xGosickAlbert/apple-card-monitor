@@ -11,7 +11,6 @@ import { collectCoinGate } from "./providers/coingate.mjs";
 import { collectByteTopup } from "./providers/bytetopup.mjs";
 import { collectBitrefillApi } from "./providers/bitrefill.mjs";
 import { collectBitGift } from "./providers/bitgift.mjs";
-import { collectEneba } from "./providers/eneba.mjs";
 import { collectRecharge } from "./providers/recharge.mjs";
 import { collectInstantGaming } from "./providers/instantgaming.mjs";
 import { collectDriffle } from "./providers/driffle.mjs";
@@ -28,7 +27,6 @@ const ALL_SITES = [
   { id: "bitrefill", name: "Bitrefill", mode: "api+browser", paymentType: "crypto" },
   { id: "kryptomate", name: "Kryptomate", mode: "browser", paymentType: "crypto" },
   { id: "bitgift", name: "BitGift", mode: "ssr", paymentType: "crypto" },
-  { id: "eneba", name: "Eneba", mode: "ssr", paymentType: "fiat" },
   { id: "recharge", name: "Recharge", mode: "ssr", paymentType: "fiat" },
   { id: "instantgaming", name: "Instant Gaming", mode: "api", paymentType: "fiat" },
   { id: "driffle", name: "Driffle", mode: "ssr", paymentType: "fiat" },
@@ -100,7 +98,6 @@ export async function runCollect() {
     { id: "bytetopup", fn: () => collectByteTopup(rates) },
     { id: "bitrefill", fn: () => collectBitrefillApi(rates) },
     { id: "bitgift", fn: () => collectBitGift(rates) },
-    { id: "eneba", fn: () => collectEneba(rates) },
     { id: "recharge", fn: () => collectRecharge(rates) },
     { id: "instantgaming", fn: () => collectInstantGaming(rates) },
     { id: "driffle", fn: () => collectDriffle(rates) },
