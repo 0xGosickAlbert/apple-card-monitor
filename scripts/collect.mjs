@@ -95,7 +95,7 @@ export async function runCollect() {
     { id: "tamana", fn: () => collectTamana() },
     { id: "cryptorefills", fn: () => collectCryptoRefills(rates) },
     { id: "coinsbee", fn: () => collectCoinsbee() },
-    { id: "tokenstore", fn: () => collectTokenstore() },
+    { id: "tokenstore", fn: () => collectTokenstore(rates) },
     { id: "coingate", fn: () => collectCoinGate(rates) },
     { id: "bytetopup", fn: () => collectByteTopup(rates) },
     { id: "bitrefill", fn: () => collectBitrefillApi(rates) },

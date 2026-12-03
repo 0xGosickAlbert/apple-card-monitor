@@ -36,23 +36,47 @@ function slugifyProduct(p) {
   return `${clean}-${p.id}`;
 }
 
+const DENOM_EXCLUDED_RE =
+  /\b(game\s*pass|gamepass|microsoft\s*365|office\s*365|ps\s*plus|playstation\s*plus|ea\s*play|subscription|membership|ultimate|core|essential|gold|family|personal|\d+\s*(?:mo|month|months|day|days|week|weeks|yr|year|years))\b/i;
+
+const CUR_LIST = "USD|GBP|EUR|TRY|JPY|HKD|TWD|AUD|CAD|CHF|DKK|NOK|SEK|PLN|BRL|KRW|AED|SAR|INR|NGN|NZD|MXN|COP|ARS|CLP|PEN|ZAR|SGD|MYR|THB|IDR|PHP|VND|HUF|CZK|RON|KWD|QAR|BHD|OMR|UAH";
+
 function parseFaceValueFromDenom(d, fallbackCurrency) {
-  const txt = `${d.short_label || ""} ${d.name || ""}`;
-  const m = txt.match(/([0-9]+(?:\.[0-9]+)?)\s*(USD|GBP|EUR|TRY|JPY|HKD|TWD|AUD|CAD|CHF|DKK|NOK|SEK|PLN|BRL|KRW|AED|SAR|INR|NGN)/i);
+  const txt = `${d.short_label || ""} ${d.name || ""}`.trim();
+  if (DENOM_EXCLUDED_RE.test(txt)) return null;
+
+  // 1. 优先识别区间面值（如 "Apple Gift Card PT €2-€250 EUR" / "£5-£500 GBP" / "$5-$500 CAD"）
+  const rangeRe = new RegExp(
+    `(?:€|£|\\$|¥)?\\s*([0-9]+(?:\\.[0-9]+)?)\\s*[-–~]\\s*(?:€|£|\\$|¥)?\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(${CUR_LIST})?`,
+    "i"
+  );
+  const rm = txt.match(rangeRe);
+  if (rm) {
+    const minFV = Number(rm[1]);
+    const maxFV = Number(rm[2]);
+    const cur = String(rm[3] || d.currency || fallbackCurrency || "USD").toUpperCase();
+    if (minFV > 0 && maxFV > minFV) {
+      return { type: "range", minFaceValue: minFV, maxFaceValue: maxFV, currency: cur };
+    }
+  }
+
+  // 2. 固定面值（显式币种）
+  const fixedRe = new RegExp(`([0-9]+(?:\\.[0-9]+)?)\\s*(${CUR_LIST})\\b`, "i");
+  const m = txt.match(fixedRe);
   if (m) {
-    return { faceValue: Number(m[1]), currency: m[2].toUpperCase() };
+    return { type: "fixed", faceValue: Number(m[1]), currency: m[2].toUpperCase() };
   }
   const numM = txt.match(/([0-9]+(?:\.[0-9]+)?)/);
   if (numM) {
-    return { faceValue: Number(numM[1]), currency: String(d.currency || fallbackCurrency || "USD").toUpperCase() };
+    return { type: "fixed", faceValue: Number(numM[1]), currency: String(d.currency || fallbackCurrency || "USD").toUpperCase() };
   }
   return null;
 }
 
 /**
- * 采集 Tokenstore 全球各国 Apple 礼品卡报价
+ * 采集 Tokenstore 全球各国礼品卡报价
  */
-export async function collectTokenstore() {
+export async function collectTokenstore(rates = {}) {
   const now = new Date().toISOString();
   let prefixes = [...FALLBACK_PREFIXES];
 
@@ -118,28 +142,60 @@ export async function collectTokenstore() {
         for (const d of denoms) {
           if (d.status && d.status !== "active") continue;
           const parsed = parseFaceValueFromDenom(d, d.currency);
-          if (!parsed || !(parsed.faceValue > 0)) continue;
+          if (!parsed) continue;
 
           const payUsd = Number(d.usdt_price ?? d.busd_price ?? d.price);
           if (!(payUsd > 0)) continue;
 
-          offers.push({
-            siteId: SITE_ID,
-            siteName: SITE_NAME,
-            brand: entry.brand,
-            country,
-            currency: parsed.currency,
-            type: "fixed",
-            faceValue: roundNum(parsed.faceValue, 2),
-            minFaceValue: null,
-            maxFaceValue: null,
-            step: 1,
-            payUsd: roundNum(payUsd, 4),
-            unitPayUsd: null,
-            inStock: Number(d.stock ?? 1) > 0,
-            url: entry.url,
-            updatedAt: now,
-          });
+          const curRate = parsed.currency === "USD" ? 1 : rates[parsed.currency];
+
+          if (parsed.type === "range") {
+            const unitPayUsd = payUsd / parsed.minFaceValue;
+            if (curRate > 0) {
+              const fxRatio = unitPayUsd * curRate;
+              if (fxRatio < 0.5 || fxRatio > 1.85) continue;
+            }
+            offers.push({
+              siteId: SITE_ID,
+              siteName: SITE_NAME,
+              brand: entry.brand,
+              country,
+              currency: parsed.currency,
+              type: "range",
+              faceValue: null,
+              minFaceValue: roundNum(parsed.minFaceValue, 2),
+              maxFaceValue: roundNum(parsed.maxFaceValue, 2),
+              step: 1,
+              payUsd: null,
+              unitPayUsd: roundNum(unitPayUsd, 6),
+              inStock: Number(d.stock ?? 1) > 0,
+              url: entry.url,
+              updatedAt: now,
+            });
+          } else {
+            if (!(parsed.faceValue > 0)) continue;
+            if (curRate > 0) {
+              const fxRatio = (payUsd / parsed.faceValue) * curRate;
+              if (fxRatio < 0.5 || fxRatio > 1.85) continue;
+            }
+            offers.push({
+              siteId: SITE_ID,
+              siteName: SITE_NAME,
+              brand: entry.brand,
+              country,
+              currency: parsed.currency,
+              type: "fixed",
+              faceValue: roundNum(parsed.faceValue, 2),
+              minFaceValue: null,
+              maxFaceValue: null,
+              step: 1,
+              payUsd: roundNum(payUsd, 4),
+              unitPayUsd: null,
+              inStock: Number(d.stock ?? 1) > 0,
+              url: entry.url,
+              updatedAt: now,
+            });
+          }
         }
       } catch (err) {
         console.warn(`[Tokenstore] 商品 ${entry.url} 解析失败: ${err.message}`);
