@@ -382,6 +382,67 @@
       border-color: var(--accent);
       box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.12);
     }
+    .base-site-box {
+      flex: 1 1 230px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 9px;
+      background: #f9fafb;
+      border: 1px solid var(--border);
+    }
+    .base-site-select {
+      min-width: 148px;
+      max-width: 210px;
+      height: 42px;
+      padding: 6px 10px;
+      border: 1.5px solid #d1d5db;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+      background: #ffffff;
+      outline: none;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .base-site-select:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.12);
+    }
+    .base-site-select.locked {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: #0058b0;
+    }
+    .btn-set-base {
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #475569;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .btn-set-base:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .btn-set-base.active {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .offer-card.base-selected:not(.best) {
+      border-color: #93c5fd;
+      background: linear-gradient(90deg, #eff6ff 0%, #ffffff 42%);
+    }
     .ref-price-right-col {
       display: flex;
       flex-direction: column;
@@ -604,7 +665,8 @@
         flex-direction: column;
         gap: 10px;
       }
-      .margin-factor-box {
+      .margin-factor-box,
+      .base-site-box {
         flex: none;
         width: 100%;
       }
@@ -675,8 +737,15 @@
       .ref-price-box {
         padding: 10px 12px;
       }
-      .margin-factor-box {
+      .margin-factor-box,
+      .base-site-box {
         padding: 8px 12px;
+      }
+      .base-site-select {
+        min-width: 132px;
+        max-width: 56%;
+        height: 38px;
+        font-size: 13px;
       }
       .margin-factor-title {
         font-size: 14px;
@@ -800,6 +869,20 @@
           oninput="onMarginFactorInput(this.value)"
           onblur="onMarginFactorBlur(this)"
         />
+      </div>
+      <div class="base-site-box" id="baseSiteBox">
+        <div class="margin-factor-meta">
+          <div class="margin-factor-title">【基准网站】</div>
+          <div class="margin-factor-sub" id="baseSiteSub">默认最便宜网站</div>
+        </div>
+        <select
+          id="baseSiteSelect"
+          class="base-site-select"
+          aria-label="参考人民币报价基准网站"
+          onchange="onBaseSiteChange(this.value)"
+        >
+          <option value="auto">自动（最便宜）</option>
+        </select>
       </div>
       <div class="ref-price-right-col">
         <div class="ref-price-value" id="refPriceValue"></div>
@@ -1133,6 +1216,45 @@
 
     const DEFAULT_APPLE_MARGIN = 1.17;
     const APPLE_MARGIN_STORAGE_KEY = "apple_margin_factors";
+    const APPLE_BASE_SITE_STORAGE_KEY = "apple_base_sites";
+
+    function getCountryBaseSiteMap() {
+      try {
+        const raw = localStorage.getItem(APPLE_BASE_SITE_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function getCountryBaseSite(countryCode) {
+      const map = getCountryBaseSiteMap();
+      const v = map[countryCode];
+      return typeof v === "string" && v && v !== "auto" ? v : "auto";
+    }
+
+    function saveCountryBaseSite(countryCode, siteId) {
+      if (!countryCode) return;
+      const map = getCountryBaseSiteMap();
+      if (!siteId || siteId === "auto") {
+        delete map[countryCode];
+      } else {
+        map[countryCode] = siteId;
+      }
+      localStorage.setItem(APPLE_BASE_SITE_STORAGE_KEY, JSON.stringify(map));
+    }
+
+    function onBaseSiteChange(siteId) {
+      saveCountryBaseSite(selectedCountry, siteId);
+      renderOffers();
+    }
+
+    function toggleBaseSite(siteId) {
+      const cur = getCountryBaseSite(selectedCountry);
+      saveCountryBaseSite(selectedCountry, cur === siteId ? "auto" : siteId);
+      renderOffers();
+    }
 
     function getCountryMarginMap() {
       try {
@@ -1249,12 +1371,23 @@
       const bestOffer = inStockList[0] || computed[0];
       const secondOffer = inStockList[1];
 
+      // 解析当前国家设定的基准网站（未设置或当前面值无报价时回退至最便宜网站）
+      const savedBaseSiteId = selectedBrand === "apple" ? getCountryBaseSite(selectedCountry) : "auto";
+      let matchedBaseOffer = null;
+      if (savedBaseSiteId !== "auto") {
+        matchedBaseOffer =
+          computed.find((x) => x.siteId === savedBaseSiteId && x.inStock) ||
+          computed.find((x) => x.siteId === savedBaseSiteId) ||
+          null;
+      }
+      const refOffer = matchedBaseOffer || bestOffer;
+
       // 仅在 Apple 系列（全部国家/地区）显示合并后的参考售价卡片
-      if (refPriceBox && selectedBrand === "apple" && bestOffer) {
+      if (refPriceBox && selectedBrand === "apple" && refOffer) {
         const marginFactor = getCountryMargin(selectedCountry);
-        const bestDisplayUsd = Number(bestOffer.calcPayUsd.toFixed(2));
-        const costCny = bestDisplayUsd * cnyRate;
-        const refPriceCny = bestDisplayUsd * marginFactor * cnyRate;
+        const refDisplayUsd = Number(refOffer.calcPayUsd.toFixed(2));
+        const costCny = refDisplayUsd * cnyRate;
+        const refPriceCny = refDisplayUsd * marginFactor * cnyRate;
         const platformFeeRate = 0.016;
         const platformFeeCny = refPriceCny * platformFeeRate;
         const netProfitCny = refPriceCny - costCny - platformFeeCny;
@@ -1262,9 +1395,41 @@
         const realNetMarginPct = grossMarginPct - platformFeeRate * 100;
         const marginCountryEl = document.getElementById("marginFactorCountry");
         const marginInputEl = document.getElementById("marginFactorInput");
+        const baseSiteSelectEl = document.getElementById("baseSiteSelect");
+        const baseSiteSubEl = document.getElementById("baseSiteSub");
         if (marginCountryEl) marginCountryEl.textContent = `${cMeta.name} · 全规格生效`;
         if (marginInputEl && document.activeElement !== marginInputEl) {
           marginInputEl.value = marginFactor;
+        }
+        if (baseSiteSelectEl) {
+          const seenSiteIds = new Set();
+          const siteOptions = [];
+          for (const item of computed) {
+            if (seenSiteIds.has(item.siteId)) continue;
+            seenSiteIds.add(item.siteId);
+            const stockTip = item.inStock ? "" : " · 暂缺货";
+            siteOptions.push(
+              `<option value="${item.siteId}">${item.siteName} ($${item.calcPayUsd.toFixed(2)}${stockTip})</option>`
+            );
+          }
+          if (savedBaseSiteId !== "auto" && !seenSiteIds.has(savedBaseSiteId)) {
+            const savedName = appData?.sites?.[savedBaseSiteId]?.name || savedBaseSiteId;
+            siteOptions.push(`<option value="${savedBaseSiteId}">${savedName}（本面值无报价）</option>`);
+          }
+          baseSiteSelectEl.innerHTML = `<option value="auto">自动（最便宜：${bestOffer.siteName}）</option>${siteOptions.join("")}`;
+          baseSiteSelectEl.value = savedBaseSiteId;
+          baseSiteSelectEl.classList.toggle("locked", savedBaseSiteId !== "auto");
+        }
+        if (baseSiteSubEl) {
+          if (savedBaseSiteId === "auto") {
+            baseSiteSubEl.textContent = `当前按最便宜：${bestOffer.siteName}`;
+          } else if (matchedBaseOffer) {
+            const stockNote = matchedBaseOffer.inStock ? "全规格生效" : "该站暂缺货";
+            baseSiteSubEl.textContent = `已锁定 ${matchedBaseOffer.siteName} · ${stockNote}`;
+          } else {
+            const savedName = appData?.sites?.[savedBaseSiteId]?.name || savedBaseSiteId;
+            baseSiteSubEl.textContent = `${savedName} 无此面值，暂按 ${bestOffer.siteName}`;
+          }
         }
         if (refPriceValueEl) refPriceValueEl.textContent = `¥${refPriceCny.toFixed(2)}`;
         if (refPriceMarginWrap) {
@@ -1278,6 +1443,7 @@
       listEl.innerHTML = computed
         .map((o, idx) => {
           const isBest = o === bestOffer && o.inStock;
+          const isBaseSelected = selectedBrand === "apple" && savedBaseSiteId !== "auto" && o === matchedBaseOffer;
           const saveVsSecond = isBest && secondOffer ? secondOffer.calcPayUsd - o.calcPayUsd : 0;
 
           const ratioText =
@@ -1332,8 +1498,13 @@
               ? `≈ ¥${(o.calcPayUsd * cnyRate).toFixed(2)}`
               : `≈ $${o.calcPayUsd.toFixed(2)} USDT`);
 
+          const setBaseBtn =
+            selectedBrand === "apple"
+              ? `<button type="button" class="btn-set-base ${isBaseSelected ? "active" : ""}" onclick="toggleBaseSite('${o.siteId}')" title="${isBaseSelected ? "点击取消锁定，恢复默认最便宜基准" : "以该网站报价作为参考人民币售价计算基准"}">${isBaseSelected ? "✓ 当前基准" : "设为基准"}</button>`
+              : "";
+
           return `
-            <article class="offer-card ${isBest ? "best" : ""} ${o.inStock ? "" : "out"}">
+            <article class="offer-card ${isBest ? "best" : ""} ${isBaseSelected ? "base-selected" : ""} ${o.inStock ? "" : "out"}">
               <div class="offer-left">
                 <div class="site-line">
                   ${bestBadge}
@@ -1343,6 +1514,7 @@
                   ${feeBadge}
                   ${staleBadge}
                   ${stockBadge}
+                  ${setBaseBtn}
                 </div>
                 <div class="detail-line">
                   ${ratioText}
