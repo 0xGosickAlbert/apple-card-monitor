@@ -1,3 +1,36 @@
 {
-  "rules": []
+  "rules": [
+    {
+      "id": "apple|AU|tamana",
+      "brand": "apple",
+      "country": "AU",
+      "siteId": "tamana",
+      "enabled": true,
+      "createdAt": "2026-12-04T02:35:16.112Z"
+    },
+    {
+      "id": "apple|DE|coinsbee",
+      "brand": "apple",
+      "country": "DE",
+      "siteId": "coinsbee",
+      "enabled": true,
+      "createdAt": "2026-12-04T02:35:36.295Z"
+    },
+    {
+      "id": "apple|PT|coinsbee",
+      "brand": "apple",
+      "country": "PT",
+      "siteId": "coinsbee",
+      "enabled": true,
+      "createdAt": "2026-12-04T02:35:52.195Z"
+    },
+    {
+      "id": "apple|NZ|tamana",
+      "brand": "apple",
+      "country": "NZ",
+      "siteId": "tamana",
+      "enabled": true,
+      "createdAt": "2026-12-04T02:36:00.062Z"
+    }
+  ]
 }
