@@ -1,905 +1,1472 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-type="software">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Apple / PlayStation / Xbox / Steam 礼品卡全球实时比价与汇率浮动监控</title>
+  <meta name="page-type" content="software" />
+  <meta name="site-kind" content="software" />
+  <title>GiftCard Desk — 全球礼品卡实时比价与汇率监控终端</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
+    /* Hallmark v2.0 + Taste + UI/UX Pro Max + Jakub + Diagram Design + Stitch Design System
+       Direction: Editorial Financial Terminal — warm paper ground, deep ink type, vermilion signal, emerald savings, zero-emoji SVG iconography */
+
     :root {
-      --bg: #f4f5f7;
-      --card: #ffffff;
-      --text: #111827;
-      --muted: #6b7280;
-      --border: #e5e7eb;
-      --accent: #0071e3;
-      --accent-soft: #eff6ff;
-      --green: #059669;
-      --green-soft: #ecfdf5;
-      --red: #dc2626;
-      --red-soft: #fef2f2;
-      --amber: #d97706;
-      --amber-soft: #fffbeb;
-      --shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
-      --radius: 14px;
+      /* Fonts */
+      --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+      /* Palette: Editorial Warm Paper (Light Default) */
+      --bg-canvas: #f5f3ee;
+      --bg-surface: #ffffff;
+      --bg-subtle: #efece5;
+      --bg-hover: #e8e4da;
+      --bg-topbar: rgba(245, 243, 238, 0.88);
+      --bg-cockpit: #16181d;
+      --bg-cockpit-elevated: #20242c;
+
+      --ink-primary: #14161b;
+      --ink-secondary: #484d59;
+      --ink-muted: #6c7280;
+      --ink-on-dark: #f7f6f2;
+      --ink-on-dark-muted: #9da4b3;
+
+      --border-hairline: #dfdcd3;
+      --border-strong: #c7c2b6;
+      --border-dark: #2c313c;
+
+      /* Semantic Signals */
+      --signal-accent: #c84b24;
+      --signal-accent-hover: #ad3d1b;
+      --signal-accent-soft: #fdf1ec;
+      --signal-accent-border: #f2c9ba;
+
+      --signal-save: #0f7655;
+      --signal-save-soft: #eaf6f1;
+      --signal-save-border: #b5e0cf;
+
+      --signal-warn: #b45309;
+      --signal-warn-soft: #fef5e7;
+      --signal-warn-border: #f6d5a3;
+
+      --signal-danger: #be1e2d;
+      --signal-danger-soft: #fceded;
+      --signal-danger-border: #f3c1c5;
+
+      --signal-fiat: #5b3cc4;
+      --signal-fiat-soft: #f2eefc;
+      --signal-fiat-border: #d5c9f5;
+
+      --signal-info: #1d4ed8;
+      --signal-info-soft: #edf3fe;
+      --signal-info-border: #c3d6fb;
+
+      /* Concentric Radii (R_outer = R_inner + padding) */
+      --radius-lg: 12px;
+      --radius-md: 8px;
+      --radius-sm: 6px;
+      --radius-pill: 999px;
+
+      /* Elevation (layered subtle depth, borders carry structure) */
+      --shadow-surface: 0 1px 2px rgba(20, 22, 27, 0.04), 0 4px 12px rgba(20, 22, 27, 0.03);
+      --shadow-cockpit: 0 10px 30px rgba(20, 22, 27, 0.14), 0 2px 6px rgba(20, 22, 27, 0.08);
+      --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--signal-accent);
+
+      /* Motion (Jakub exact values) */
+      --ease-out: cubic-bezier(0.2, 0, 0, 1);
+      --dur-fast: 150ms;
+      --dur-med: 240ms;
     }
 
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    html, body {
-      overflow-x: hidden;
-      width: 100%;
+    [data-theme="dark"] {
+      --bg-canvas: #101216;
+      --bg-surface: #171a20;
+      --bg-subtle: #1f232b;
+      --bg-hover: #272c36;
+      --bg-topbar: rgba(16, 18, 22, 0.88);
+      --bg-cockpit: #0b0d10;
+      --bg-cockpit-elevated: #171b22;
+
+      --ink-primary: #f2f0ea;
+      --ink-secondary: #b7bcc7;
+      --ink-muted: #848b99;
+      --ink-on-dark: #f6f4ef;
+      --ink-on-dark-muted: #939aa8;
+
+      --border-hairline: #262b34;
+      --border-strong: #39404e;
+      --border-dark: #252a33;
+
+      --signal-accent: #e8663d;
+      --signal-accent-hover: #f27b55;
+      --signal-accent-soft: rgba(232, 102, 61, 0.14);
+      --signal-accent-border: rgba(232, 102, 61, 0.35);
+
+      --signal-save: #34d399;
+      --signal-save-soft: rgba(52, 211, 153, 0.12);
+      --signal-save-border: rgba(52, 211, 153, 0.3);
+
+      --signal-warn: #fbbf24;
+      --signal-warn-soft: rgba(251, 191, 36, 0.13);
+      --signal-warn-border: rgba(251, 191, 36, 0.3);
+
+      --signal-danger: #f87171;
+      --signal-danger-soft: rgba(248, 113, 113, 0.13);
+      --signal-danger-border: rgba(248, 113, 113, 0.32);
+
+      --signal-fiat: #a78bfa;
+      --signal-fiat-soft: rgba(167, 139, 250, 0.13);
+      --signal-fiat-border: rgba(167, 139, 250, 0.32);
+
+      --signal-info: #60a5fa;
+      --signal-info-soft: rgba(96, 165, 250, 0.14);
+      --signal-info-border: rgba(96, 165, 250, 0.32);
+
+      --shadow-surface: 0 1px 2px rgba(0, 0, 0, 0.32);
+      --shadow-cockpit: 0 12px 32px rgba(0, 0, 0, 0.45);
+      --focus-ring: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--signal-accent);
     }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html {
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      font-size: 16px;
+    }
+
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.45;
-      padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+      overflow-x: clip;
+      font-family: var(--font-sans);
+      background-color: var(--bg-canvas);
+      color: var(--ink-primary);
+      line-height: 1.5;
+      padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
     }
 
-    .container {
-      width: 100%;
-      max-width: 1080px;
-      margin: 0 auto;
-      padding: 14px max(14px, env(safe-area-inset-left, 0px)) 14px max(14px, env(safe-area-inset-right, 0px));
+    .num {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
     }
 
-    /* 顶部栏 */
+    .svg-ico {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: -0.15em;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .svg-ico-sm {
+      width: 13px;
+      height: 13px;
+    }
+
+    button, input, select, textarea, a {
+      font-family: inherit;
+    }
+
+    button, select, a, summary {
+      cursor: pointer;
+    }
+
+    :is(button, a, input, select, textarea, summary):focus-visible {
+      outline: none;
+      box-shadow: var(--focus-ring);
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+
+    button:disabled {
+      opacity: 0.52;
+      cursor: not-allowed;
+    }
+
+    /* 顶部指挥栏 */
     .topbar {
       position: sticky;
       top: 0;
-      z-index: 30;
-      background: rgba(244, 245, 247, 0.92);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--border);
-      padding: 10px max(14px, env(safe-area-inset-right, 0px)) 10px max(14px, env(safe-area-inset-left, 0px));
+      z-index: 40;
+      background: var(--bg-topbar);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border-hairline);
     }
+
     .topbar-inner {
-      width: 100%;
-      max-width: 1080px;
+      max-width: 1320px;
       margin: 0 auto;
+      padding: 12px max(20px, env(safe-area-inset-right, 0px)) 12px max(20px, env(safe-area-inset-left, 0px));
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 14px;
     }
-    .brand h1 {
-      margin: 0;
-      font-size: 17px;
-      font-weight: 700;
-      letter-spacing: -0.01em;
+
+    .brand-block {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 12px;
+      min-width: 0;
     }
-    .brand .meta {
-      font-size: 11.5px;
-      color: var(--muted);
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: var(--radius-md);
+      background: var(--ink-primary);
+      color: var(--bg-surface);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .brand-text {
+      min-width: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      color: var(--ink-primary);
+      overflow-wrap: break-word;
+    }
+
+    .brand-meta {
       margin-top: 2px;
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .topbar-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
     }
 
     .seg {
       display: inline-flex;
-      background: #e5e7eb;
-      border-radius: 10px;
-      padding: 3px;
-      flex-shrink: 0;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 2px;
     }
+
     .seg button {
       border: 0;
       background: transparent;
-      padding: 6px 11px;
-      border-radius: 8px;
-      font-size: 13px;
+      color: var(--ink-secondary);
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 0.8125rem;
       font-weight: 600;
-      color: #4b5563;
-      cursor: pointer;
-      transition: all 0.15s;
-    }
-    .seg button.active {
-      background: #fff;
-      color: var(--text);
-      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-    }
-    .topbar-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-shrink: 0;
-    }
-    .btn-action {
-      border: 1px solid var(--border);
-      background: #fff;
-      color: var(--text);
-      padding: 6px 11px;
-      border-radius: 9px;
-      font-size: 12.5px;
-      font-weight: 600;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: all 0.15s;
-    }
-    .btn-action:hover:not(:disabled) {
-      border-color: #93c5fd;
-      background: #eff6ff;
-      color: var(--accent);
-    }
-    .btn-action.primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
-    }
-    .btn-action.primary:hover:not(:disabled) {
-      background: #1d4ed8;
-      border-color: #1d4ed8;
-      color: #fff;
-    }
-    .btn-action:disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
+      transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
     }
 
-    /* 通用卡片 */
-    .panel {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 14px;
-      box-shadow: var(--shadow);
-      margin-bottom: 12px;
+    .seg button.active {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
     }
-    .panel-header {
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+    }
+
+    .btn-primary {
+      background: var(--signal-accent);
+      border-color: var(--signal-accent);
+      color: #ffffff;
+    }
+
+    .btn-icon-only {
+      width: 34px;
+      padding: 0;
+    }
+
+    @media (hover: hover) {
+      .btn:hover:not(:disabled) {
+        background: var(--bg-subtle);
+        border-color: var(--border-strong);
+      }
+      .btn-primary:hover:not(:disabled) {
+        background: var(--signal-accent-hover);
+        border-color: var(--signal-accent-hover);
+        color: #ffffff;
+      }
+    }
+
+    /* 主容器 */
+    .shell {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 18px max(20px, env(safe-area-inset-right, 0px)) 20px max(20px, env(safe-area-inset-left, 0px));
+    }
+
+    /* 品牌系列栏 */
+    .brand-rail {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .brand-tab {
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 10px;
-    }
-    .panel-title {
-      font-size: 14px;
-      font-weight: 700;
-      color: var(--text);
-    }
-    .panel-sub {
-      font-size: 12px;
-      color: var(--muted);
+      gap: 10px;
+      padding: 13px 16px;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      text-align: left;
+      box-shadow: var(--shadow-surface);
+      transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
     }
 
-    /* 品牌系列筛选分组 */
-    .brand-tabs {
+    .brand-tab::after {
+      content: "";
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 0;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--signal-accent);
+      opacity: 0;
+      transform: scaleX(0.4);
+      transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
+    }
+
+    .brand-tab.active {
+      border-color: var(--ink-primary);
+      background: var(--bg-surface);
+    }
+
+    .brand-tab.active::after {
+      opacity: 1;
+      transform: scaleX(1);
+    }
+
+    @media (hover: hover) {
+      .brand-tab:hover:not(.active) {
+        border-color: var(--border-strong);
+        background: var(--bg-subtle);
+      }
+    }
+
+    .brand-tab-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-tab-ico {
+      width: 32px;
+      height: 32px;
+      border-radius: var(--radius-md);
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      place-items: center;
+      flex-shrink: 0;
+      transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+    }
+
+    .brand-tab.active .brand-tab-ico {
+      background: var(--ink-primary);
+      color: var(--bg-surface);
+    }
+
+    .brand-tab-name {
+      font-size: 0.9375rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      line-height: 1.25;
+    }
+
+    .brand-tab-stats {
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    /* 双栏主工作台 */
+    .workbench {
+      display: grid;
+      grid-template-columns: 350px minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    .sidebar-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      position: sticky;
+      top: 72px;
+      min-width: 0;
+    }
+
+    .main-col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    /* 通用平面区块 */
+    .surface {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+      box-shadow: var(--shadow-surface);
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .surface-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
       gap: 10px;
       margin-bottom: 12px;
     }
-    .brand-tab {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 3px;
-      padding: 11px 13px;
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      background: var(--card);
-      box-shadow: var(--shadow);
-      cursor: pointer;
-      text-align: left;
-      transition: all 0.15s;
-      color: var(--text);
-    }
-    .brand-tab:hover {
-      border-color: #93c5fd;
-    }
-    .brand-tab.active {
-      background: linear-gradient(135deg, #0071e3 0%, #2563eb 100%);
-      border-color: var(--accent);
-      color: #fff;
-      box-shadow: 0 4px 14px rgba(0, 113, 227, 0.22);
-    }
-    .brand-tab .b-title {
-      font-size: 14.5px;
+
+    .surface-title {
+      margin: 0;
+      font-size: 0.9375rem;
       font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--ink-primary);
       display: flex;
       align-items: center;
-      gap: 5px;
-    }
-    .brand-tab .b-meta {
-      font-size: 11.5px;
-      color: var(--muted);
-    }
-    .brand-tab.active .b-meta {
-      color: rgba(255, 255, 255, 0.88);
+      gap: 7px;
     }
 
-    /* 搜索框 */
-    .search-box {
-      width: 100%;
-      padding: 10px 12px;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      font-size: 14px;
-      background: #f9fafb;
-      outline: none;
+    .surface-meta {
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+    }
+
+    /* 国家搜索与网格 */
+    .search-wrap {
+      position: relative;
       margin-bottom: 10px;
     }
-    .search-box:focus {
-      border-color: var(--accent);
-      background: #fff;
+
+    .search-wrap .search-ico {
+      position: absolute;
+      left: 11px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--ink-muted);
+      pointer-events: none;
     }
 
-    /* 国家网格 */
+    .field-input {
+      width: 100%;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+      font-size: 0.875rem;
+      transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+    }
+
+    .search-wrap .field-input {
+      padding-left: 34px;
+    }
+
+    .field-input:focus {
+      background: var(--bg-surface);
+      border-color: var(--signal-accent);
+    }
+
     .country-grid {
       display: flex;
       flex-wrap: wrap;
-      gap: 7px;
+      gap: 6px;
+      max-height: 290px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 2px 2px 8px;
+      position: relative;
     }
+
     .chip {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 7px 11px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: #fff;
-      font-size: 13px;
+      padding: 6px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-size: 0.8125rem;
       font-weight: 500;
-      cursor: pointer;
-      color: var(--text);
-      transition: all 0.12s;
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
     }
-    .chip:hover { border-color: #9ca3af; }
-    .chip.active {
-      background: var(--accent);
-      color: #fff;
-      border-color: var(--accent);
-      font-weight: 600;
-    }
+
     .chip .cnt {
-      font-size: 11px;
-      opacity: 0.72;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.6875rem;
+      color: var(--ink-muted);
     }
 
-    /* 面值选择区 */
-    .denom-row {
+    .chip.active {
+      background: var(--ink-primary);
+      border-color: var(--ink-primary);
+      color: var(--bg-surface);
+    }
+
+    .chip.active .cnt {
+      color: rgba(255, 255, 255, 0.72);
+    }
+
+    [data-theme="dark"] .chip.active .cnt {
+      color: rgba(16, 18, 22, 0.7);
+    }
+
+    @media (hover: hover) {
+      .chip:hover:not(.active) {
+        background: var(--bg-subtle);
+        border-color: var(--border-strong);
+      }
+    }
+
+    /* 快捷提醒小按钮 */
+    .quick-bell {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+      font-size: 0.75rem;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+    }
+
+    .quick-bell.subscribed {
+      background: var(--signal-save-soft);
+      border-color: var(--signal-save-border);
+      color: var(--signal-save);
+    }
+
+    @media (hover: hover) {
+      .quick-bell:hover:not(.subscribed) {
+        border-color: var(--signal-accent-border);
+        background: var(--signal-accent-soft);
+        color: var(--signal-accent);
+      }
+    }
+
+    /* 面值档位 */
+    .denom-grid {
       display: flex;
       flex-wrap: wrap;
-      gap: 7px;
+      gap: 6px;
       margin-bottom: 10px;
+      max-height: 210px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 2px 2px 8px;
+      position: relative;
     }
+
     .denom-btn {
-      padding: 7px 12px;
-      border-radius: 9px;
-      border: 1px solid var(--border);
-      background: #f9fafb;
-      font-size: 13px;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.8125rem;
       font-weight: 600;
-      cursor: pointer;
-      color: var(--text);
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
     }
+
     .denom-btn.active {
-      background: var(--text);
-      color: #fff;
-      border-color: var(--text);
+      background: var(--signal-accent);
+      border-color: var(--signal-accent);
+      color: #ffffff;
     }
-    .custom-denom {
+
+    @media (hover: hover) {
+      .denom-btn:hover:not(.active) {
+        background: var(--bg-subtle);
+        border-color: var(--border-strong);
+      }
+    }
+
+    .custom-denom-row {
       display: flex;
       gap: 8px;
       align-items: center;
+    }
+
+    .custom-denom-row .field-input {
+      flex: 1;
+      min-width: 0;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .range-tip {
+      margin-top: 8px;
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+    }
+
+    /* 定价与利润驾驶舱 (Editorial Dark Anchor) */
+    .cockpit {
+      background: var(--bg-cockpit);
+      color: var(--ink-on-dark);
+      border: 1px solid var(--border-dark);
+      border-radius: var(--radius-lg);
+      padding: 20px 22px;
+      box-shadow: var(--shadow-cockpit);
+    }
+
+    .cockpit-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border-dark);
+    }
+
+    .cockpit-context {
+      min-width: 0;
+    }
+
+    .cockpit-subject {
+      font-size: 1.125rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink-on-dark);
+      display: flex;
+      align-items: center;
+      gap: 8px;
       flex-wrap: wrap;
     }
-    .custom-denom input {
-      width: 140px;
-      padding: 8px 10px;
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      font-size: 14px;
-      outline: none;
+
+    .cockpit-fx-row {
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 0.8125rem;
+      color: var(--ink-on-dark-muted);
     }
-    .custom-denom input:focus { border-color: var(--accent); }
-    .btn-sm {
-      padding: 8px 14px;
-      border: 0;
-      border-radius: 9px;
-      background: var(--accent);
-      color: #fff;
-      font-size: 13px;
+
+    .cockpit-fx-row strong {
+      color: var(--ink-on-dark);
       font-weight: 600;
-      cursor: pointer;
     }
 
-    /* 汇率基准条 */
-    .fx-banner {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
+    .cockpit-ref-price {
+      text-align: right;
+      flex-shrink: 0;
+    }
+
+    .cockpit-price-label {
+      font-size: 0.75rem;
+      color: var(--ink-on-dark-muted);
+      margin-bottom: 2px;
+    }
+
+    .cockpit-price-big {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 2.125rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.05;
+      color: #ffffff;
+    }
+
+    .cockpit-margin-line {
+      margin-top: 6px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: #5eead4;
+    }
+
+    .cockpit-margin-line.neg {
+      color: #fca5a5;
+    }
+
+    .cockpit-margin-detail {
+      display: block;
+      margin-top: 2px;
+      font-size: 0.72rem;
+      font-weight: 400;
+      color: var(--ink-on-dark-muted);
+    }
+
+    .cockpit-controls {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+      gap: 12px;
+    }
+
+    .cockpit-control-box {
+      background: var(--bg-cockpit-elevated);
+      border: 1px solid var(--border-dark);
+      border-radius: var(--radius-md);
       padding: 11px 14px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
-      border: 1px solid #dbeafe;
-      margin-bottom: 12px;
-      font-size: 13px;
-    }
-    .fx-banner strong { color: #1e40af; }
-
-    /* Apple 系列合并参考售价卡片 */
-    .ref-price-box {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: stretch;
-      justify-content: space-between;
-      gap: 10px 14px;
-      width: 100%;
-      padding: 10px 14px;
-      border-radius: 12px;
-      background: #ffffff;
-      border: 1px solid #fecaca;
-      margin-bottom: 12px;
-      box-shadow: var(--shadow);
-    }
-    .margin-factor-box {
-      flex: 1 1 220px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 10px 14px;
-      border-radius: 9px;
-      background: #f9fafb;
-      border: 1px solid var(--border);
     }
-    .margin-factor-meta {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
+
+    .cockpit-ctrl-label {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--ink-on-dark);
     }
-    .margin-factor-title {
-      font-size: 15px;
+
+    .cockpit-ctrl-sub {
+      font-size: 0.72rem;
+      color: var(--ink-on-dark-muted);
+      margin-top: 2px;
+    }
+
+    .cockpit-input {
+      width: 92px;
+      height: 36px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid #3c4352;
+      background: #12151a;
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 1rem;
       font-weight: 700;
-      color: var(--text);
-      white-space: nowrap;
-    }
-    .margin-factor-sub {
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .margin-factor-input {
-      width: 96px;
-      height: 42px;
-      padding: 6px 10px;
-      border: 1.5px solid #d1d5db;
-      border-radius: 9px;
-      font-size: 19px;
-      font-weight: 800;
-      color: var(--text);
       text-align: center;
-      background: #ffffff;
-      outline: none;
-      transition: all 0.15s;
     }
-    .margin-factor-input:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.12);
+
+    .cockpit-select {
+      min-width: 150px;
+      max-width: 58%;
+      height: 36px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid #3c4352;
+      background: #12151a;
+      color: #ffffff;
+      font-size: 0.8125rem;
+      font-weight: 600;
     }
-    .base-site-box {
-      flex: 1 1 230px;
+
+    .cockpit-select.locked {
+      border-color: var(--signal-accent);
+    }
+
+    .cockpit-breakdown {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-dark);
+    }
+
+    .breakdown-legend {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 10px 14px;
-      border-radius: 9px;
-      background: #f9fafb;
-      border: 1px solid var(--border);
-    }
-    .base-site-select {
-      min-width: 148px;
-      max-width: 210px;
-      height: 42px;
-      padding: 6px 10px;
-      border: 1.5px solid #d1d5db;
-      border-radius: 9px;
-      font-size: 13.5px;
-      font-weight: 700;
-      color: var(--text);
-      background: #ffffff;
-      outline: none;
-      cursor: pointer;
-      transition: all 0.15s;
-    }
-    .base-site-select:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.12);
-    }
-    .base-site-select.locked {
-      border-color: var(--accent);
-      background: var(--accent-soft);
-      color: #0058b0;
-    }
-    .btn-set-base {
-      border: 1px solid #cbd5e1;
-      background: #ffffff;
-      color: #475569;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s;
-      white-space: nowrap;
-    }
-    .btn-set-base:hover {
-      border-color: var(--accent);
-      color: var(--accent);
-      background: var(--accent-soft);
-    }
-    .btn-set-base.active {
-      border-color: var(--accent);
-      background: var(--accent);
-      color: #ffffff;
-    }
-    .offer-card.base-selected:not(.best) {
-      border-color: #93c5fd;
-      background: linear-gradient(90deg, #eff6ff 0%, #ffffff 42%);
-    }
-    .ref-price-right-col {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 8px;
-      margin-left: auto;
-    }
-    .ref-price-value {
-      font-size: 28px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      line-height: 1.1;
-      color: #dc2626;
-      white-space: nowrap;
-    }
-    .ref-price-bottom {
-      display: flex;
-      justify-content: flex-end;
-    }
-    .ref-price-margin {
-      display: inline-flex;
-      align-items: center;
       flex-wrap: wrap;
-      gap: 2px;
-      padding: 3px 9px;
-      border-radius: 7px;
-      font-size: 12px;
-      font-weight: 700;
-      background: var(--green-soft);
-      color: var(--green);
-      border: 1px solid #a7f3d0;
-    }
-    .ref-price-margin.neg {
-      background: var(--red-soft);
-      color: var(--red);
-      border-color: #fecaca;
-    }
-    .ref-margin-detail {
-      font-weight: 500;
-      opacity: 0.9;
+      font-size: 0.75rem;
+      color: var(--ink-on-dark-muted);
+      margin-top: 7px;
     }
 
-    /* 比价列表 */
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .legend-swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+
+    /* 出版级 SVG 报价偏离对比图 */
+    .viz-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      box-shadow: var(--shadow-surface);
+    }
+
+    .viz-svg-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    .viz-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    /* 报价排行榜 */
     .offer-list {
       display: flex;
       flex-direction: column;
       gap: 10px;
     }
-    .offer-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 14px;
-      box-shadow: var(--shadow);
+
+    .offer-row {
       display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 10px;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 14px;
       align-items: center;
+      padding: 14px 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-surface);
+      transition: transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
     }
-    .offer-card.best {
-      border: 2px solid var(--green);
-      background: linear-gradient(to right, #ffffff, #f0fdf4);
+
+    @media (hover: hover) {
+      .offer-row:hover {
+        transform: translateY(-1px);
+        border-color: var(--border-strong);
+      }
     }
-    .offer-card.out {
-      opacity: 0.58;
+
+    .offer-row.best {
+      border-color: var(--signal-save);
+      background: linear-gradient(90deg, var(--signal-save-soft) 0%, var(--bg-surface) 22%);
     }
+
+    .offer-row.base-selected {
+      border-color: var(--signal-accent);
+    }
+
+    .offer-row.out {
+      opacity: 0.64;
+    }
+
     .offer-left {
       min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
     }
-    .site-line {
+
+    .offer-head {
       display: flex;
       align-items: center;
+      gap: 7px;
       flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 6px;
     }
-    .site-name {
-      font-size: 16px;
+
+    .rank-num {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.75rem;
       font-weight: 700;
-    }
-    .badge {
+      min-width: 24px;
+      height: 22px;
+      padding: 0 6px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
       display: inline-flex;
       align-items: center;
-      padding: 2px 7px;
-      border-radius: 6px;
-      font-size: 11.5px;
-      font-weight: 600;
+      justify-content: center;
     }
-    .badge-best { background: var(--green); color: #fff; }
-    .badge-save { background: var(--green-soft); color: var(--green); }
-    .badge-prem { background: var(--red-soft); color: var(--red); }
-    .badge-flat { background: #f3f4f6; color: #4b5563; }
-    .badge-range { background: var(--accent-soft); color: var(--accent); }
-    .badge-out { background: #fee2e2; color: #991b1b; }
-    .badge-stock { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-    .badge-stock-low { background: var(--amber-soft); color: var(--amber); border: 1px solid #fde68a; }
-    .badge-fiat { background: #f3e8ff; color: #7e22ce; border: 1px solid #d8b4fe; }
-    .badge-fee { background: #f3f4f6; color: #4b5563; border: 1px solid #e5e7eb; }
-    .badge-stale { background: var(--amber-soft); color: var(--amber); border: 1px solid #fde68a; }
-    .badge-up { background: var(--red-soft); color: var(--red); }
-    .badge-down { background: var(--green-soft); color: var(--green); }
 
-    .detail-line {
+    .rank-num.best {
+      background: var(--signal-save);
+      color: #ffffff;
+    }
+
+    .site-title {
+      font-size: 0.9375rem;
+      font-weight: 700;
+      color: var(--ink-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .offer-meta {
       display: flex;
-      flex-wrap: wrap;
-      gap: 6px 10px;
-      font-size: 12.5px;
-      color: var(--muted);
       align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      font-size: 0.75rem;
+      color: var(--ink-muted);
     }
 
     .offer-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+
+    .price-col {
       text-align: right;
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 6px;
     }
-    .pay-price {
-      font-size: 20px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      color: var(--text);
-    }
-    .offer-card.best .pay-price { color: var(--green); }
-    .buy-link {
-      display: inline-block;
-      padding: 6px 12px;
-      border-radius: 8px;
-      background: #111827;
-      color: #fff;
-      text-decoration: none;
-      font-size: 12.5px;
-      font-weight: 600;
-    }
-    .offer-card.best .buy-link { background: var(--green); }
 
-    /* 平台状态网格 */
-    .status-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-      gap: 8px;
-    }
-    .status-item {
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 9px 11px;
-      font-size: 12px;
-      background: #fafafa;
-    }
-    .status-item .s-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+    .price-main {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 1.25rem;
       font-weight: 700;
-      margin-bottom: 3px;
-    }
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      display: inline-block;
-    }
-    .dot-ok { background: var(--green); }
-    .dot-warn { background: var(--amber); }
-    .dot-err { background: var(--red); }
-
-    .empty {
-      text-align: center;
-      padding: 28px 12px;
-      color: var(--muted);
-      font-size: 14px;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+      line-height: 1.15;
     }
 
-    /* 补货邮件提醒面板 */
-    .alert-quick-btn {
-      border: 1px solid var(--border);
-      background: #fff;
-      color: var(--text);
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 12px;
+    .price-unit {
+      font-family: var(--font-sans);
+      font-size: 0.72rem;
       font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s;
-      white-space: nowrap;
+      color: var(--ink-muted);
+      margin-left: 3px;
     }
-    .alert-quick-btn:hover {
-      border-color: #93c5fd;
-      background: var(--accent-soft);
-      color: var(--accent);
+
+    .price-unit.fiat {
+      color: var(--signal-fiat);
     }
-    .alert-quick-btn.subscribed {
-      border-color: #6ee7b7;
-      background: var(--green-soft);
-      color: var(--green);
+
+    .price-sub {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      margin-top: 2px;
     }
-    .alert-form {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
+
+    .buy-btn {
+      display: inline-flex;
       align-items: center;
-      margin-bottom: 10px;
+      gap: 5px;
+      height: 36px;
+      padding: 0 13px;
+      border-radius: var(--radius-md);
+      background: var(--ink-primary);
+      color: var(--bg-surface);
+      text-decoration: none;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
     }
+
+    @media (hover: hover) {
+      .buy-btn:hover {
+        background: var(--signal-accent);
+        color: #ffffff;
+      }
+    }
+
+    .btn-set-base {
+      height: 22px;
+      padding: 0 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-secondary);
+      font-size: 0.72rem;
+      font-weight: 600;
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+    }
+
+    .btn-set-base.active {
+      background: var(--signal-accent-soft);
+      border-color: var(--signal-accent-border);
+      color: var(--signal-accent);
+    }
+
+    /* 语义徽章 */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: var(--radius-sm);
+      font-size: 0.72rem;
+      font-weight: 600;
+      line-height: 1.4;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+
+    .tag-neutral {
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+      border-color: var(--border-hairline);
+    }
+
+    .tag-save {
+      background: var(--signal-save-soft);
+      color: var(--signal-save);
+      border-color: var(--signal-save-border);
+    }
+
+    .tag-prem {
+      background: var(--signal-accent-soft);
+      color: var(--signal-accent);
+      border-color: var(--signal-accent-border);
+    }
+
+    .tag-warn {
+      background: var(--signal-warn-soft);
+      color: var(--signal-warn);
+      border-color: var(--signal-warn-border);
+    }
+
+    .tag-danger {
+      background: var(--signal-danger-soft);
+      color: var(--signal-danger);
+      border-color: var(--signal-danger-border);
+    }
+
+    .tag-fiat {
+      background: var(--signal-fiat-soft);
+      color: var(--signal-fiat);
+      border-color: var(--signal-fiat-border);
+    }
+
+    .tag-info {
+      background: var(--signal-info-soft);
+      color: var(--signal-info);
+      border-color: var(--signal-info-border);
+    }
+
+    /* 底部运维区（补货提醒 + 15站架构矩阵） */
+    .ops-grid {
+      margin-top: 22px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+
+    .alert-form {
+      display: grid;
+      grid-template-columns: 150px 140px 165px minmax(170px, 1fr) auto;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
     .alert-form select,
     .alert-form input {
-      height: 36px;
+      height: 38px;
       padding: 0 10px;
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      background: #f9fafb;
-      font-size: 13px;
-      color: var(--text);
-      outline: none;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+      font-size: 0.8125rem;
     }
+
     .alert-form select:focus,
     .alert-form input:focus {
-      border-color: var(--accent);
-      background: #fff;
+      background: var(--bg-surface);
+      border-color: var(--signal-accent);
     }
+
     .alert-list {
       display: flex;
       flex-direction: column;
       gap: 8px;
     }
+
     .alert-item {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 10px 12px;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      background: #f9fafb;
       flex-wrap: wrap;
+      padding: 10px 13px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
     }
+
     .alert-item.disabled {
-      opacity: 0.6;
+      opacity: 0.56;
     }
+
     .alert-item-main {
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 8px;
       flex-wrap: wrap;
-      font-size: 13px;
+      font-size: 0.8125rem;
       font-weight: 600;
     }
+
     .alert-item-actions {
       display: flex;
       align-items: center;
       gap: 6px;
     }
+
     .btn-xs {
-      border: 1px solid var(--border);
-      background: #fff;
-      color: var(--text);
-      padding: 4px 9px;
-      border-radius: 7px;
-      font-size: 12px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-size: 0.75rem;
       font-weight: 600;
-      cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
     }
-    .btn-xs:hover {
-      border-color: #93c5fd;
-      color: var(--accent);
+
+    @media (hover: hover) {
+      .btn-xs:hover {
+        border-color: var(--border-strong);
+        background: var(--bg-hover);
+      }
+      .btn-xs.danger:hover {
+        border-color: var(--signal-danger-border);
+        background: var(--signal-danger-soft);
+        color: var(--signal-danger);
+      }
     }
-    .btn-xs.danger:hover {
-      border-color: #fca5a5;
-      color: var(--red);
-      background: var(--red-soft);
-    }
+
     .alert-footer {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 10px;
       flex-wrap: wrap;
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px dashed var(--border);
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-hairline);
     }
 
-    details summary {
-      cursor: pointer;
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--accent);
+    /* 15 大站点通道架构矩阵 */
+    .pipeline-groups {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
     }
+
+    .pipeline-col {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      background: var(--bg-subtle);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .pipeline-col-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.8125rem;
+      font-weight: 700;
+      color: var(--ink-primary);
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .site-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+    }
+
+    .site-row.dim {
+      opacity: 0.62;
+    }
+
+    .site-row-name {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .site-row-sub {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.7rem;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    .site-row-right {
+      text-align: right;
+      flex-shrink: 0;
+    }
+
+    /* 折叠高级工具 */
+    .tools-stack {
+      margin-top: 14px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    details.tool-drawer {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      background: var(--bg-subtle);
+      padding: 11px 13px;
+    }
+
+    details.tool-drawer summary {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    details.tool-drawer summary::-webkit-details-marker {
+      display: none;
+    }
+
     textarea.import-box {
       width: 100%;
-      height: 110px;
+      height: 104px;
       margin-top: 8px;
       padding: 10px;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      font-family: monospace;
-      font-size: 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
     }
 
-    /* 桌面宽屏自适应 */
-    @media (min-width: 1024px) {
-      .container {
-        padding: 18px 24px;
-      }
-      .topbar {
-        padding: 12px 24px;
-      }
-      .ref-price-box {
-        flex-wrap: nowrap;
-      }
-      .status-grid {
-        grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
-      }
+    .empty-box {
+      padding: 32px 16px;
+      text-align: center;
+      color: var(--ink-muted);
+      font-size: 0.875rem;
     }
 
-    /* 平板与中等视口自适应 */
-    @media (max-width: 820px) {
-      .topbar-inner {
-        flex-wrap: wrap;
+    /* 首次载入克制交错进场 (Jakub 100ms stagger, 仅用于低频首屏载入) */
+    @keyframes riseIn {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
       }
-      .topbar-actions {
-        width: 100%;
-        justify-content: space-between;
-        flex-wrap: wrap;
-      }
-      .ref-price-box {
-        flex-direction: column;
-        gap: 10px;
-      }
-      .margin-factor-box,
-      .base-site-box {
-        flex: none;
-        width: 100%;
-      }
-      .ref-price-right-col {
-        width: 100%;
-        margin-left: 0;
-        align-items: flex-end;
-        border-top: 1px dashed #fecaca;
-        padding-top: 8px;
+      to {
+        opacity: 1;
+        transform: translateY(0);
       }
     }
 
-    /* 手机端浏览器自适应 */
-    @media (max-width: 640px) {
-      .container {
-        padding: 10px max(10px, env(safe-area-inset-right, 0px)) 10px max(10px, env(safe-area-inset-left, 0px));
+    .stagger-1 { animation: riseIn 280ms var(--ease-out) both; }
+    .stagger-2 { animation: riseIn 280ms var(--ease-out) 60ms both; }
+    .stagger-3 { animation: riseIn 280ms var(--ease-out) 120ms both; }
+
+    /* 响应式断点 */
+    @media (max-width: 1080px) {
+      .workbench {
+        grid-template-columns: minmax(0, 1fr);
       }
-      .topbar {
-        padding: 9px max(10px, env(safe-area-inset-right, 0px)) 9px max(10px, env(safe-area-inset-left, 0px));
+      .sidebar-col {
+        position: static;
       }
-      .brand h1 {
-        font-size: 15.5px;
+      .country-grid {
+        max-height: 220px;
       }
-      .brand .meta {
-        font-size: 11px;
+      .pipeline-groups {
+        grid-template-columns: minmax(0, 1fr);
       }
-      .btn-action {
-        padding: 6px 9px;
-        font-size: 12px;
-      }
-      .seg button {
-        padding: 5px 9px;
-        font-size: 12px;
-      }
-      .brand-tabs {
-        grid-template-columns: repeat(2, 1fr);
-        gap: 8px;
-      }
-      .brand-tab {
-        padding: 9px 10px;
-      }
-      .brand-tab .b-title {
-        font-size: 13.5px;
-      }
-      .panel {
-        padding: 12px;
-      }
-      .search-box,
-      .custom-denom input {
-        font-size: 16px;
-      }
-      .custom-denom input {
-        flex: 1 1 120px;
-        width: auto;
-      }
-      .chip {
-        padding: 6px 9px;
-        font-size: 12.5px;
-      }
-      .denom-btn {
-        padding: 6px 10px;
-        font-size: 12.5px;
-      }
-      .fx-banner {
-        padding: 10px 12px;
-        font-size: 12.5px;
-      }
-      .ref-price-box {
-        padding: 10px 12px;
-      }
-      .margin-factor-box,
-      .base-site-box {
-        padding: 8px 12px;
-      }
-      .base-site-select {
-        min-width: 132px;
-        max-width: 56%;
-        height: 38px;
-        font-size: 13px;
-      }
-      .margin-factor-title {
-        font-size: 14px;
-      }
-      .margin-factor-input {
-        width: 88px;
-        height: 38px;
-        font-size: 17px;
-      }
-      .ref-price-value {
-        font-size: 25px;
-      }
-      .ref-price-margin {
-        font-size: 11.5px;
-        line-height: 1.4;
-        justify-content: flex-end;
-        text-align: right;
-      }
-      .offer-card {
-        grid-template-columns: 1fr;
-        padding: 12px;
-      }
-      .offer-right {
-        flex-direction: row;
-        justify-content: space-between;
-        align-items: center;
-        border-top: 1px dashed var(--border);
-        padding-top: 8px;
-        text-align: left;
-      }
-      .pay-price {
-        font-size: 18.5px;
-      }
-      .status-grid {
+      .alert-form {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
     }
 
-    /* 超小屏手机自适应 */
-    @media (max-width: 380px) {
-      .status-grid {
-        grid-template-columns: 1fr;
+    @media (max-width: 720px) {
+      .topbar-inner {
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));
       }
-      .topbar-actions {
+      .topbar-controls {
+        width: 100%;
+        justify-content: space-between;
         gap: 6px;
+      }
+      .topbar-controls .btn {
+        height: 32px;
+        padding: 0 9px;
+        font-size: 0.75rem;
+      }
+      .topbar-controls .btn-icon-only {
+        width: 32px;
+        padding: 0;
+      }
+      .topbar-controls .seg button {
+        padding: 4px 8px;
+        font-size: 0.75rem;
+      }
+      .shell {
+        padding: 12px max(12px, env(safe-area-inset-right, 0px)) 16px max(12px, env(safe-area-inset-left, 0px));
+      }
+      .brand-rail {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .brand-tab {
+        padding: 10px;
+        min-width: 0;
+      }
+      .brand-tab-left {
+        gap: 8px;
+      }
+      .brand-tab-ico {
+        width: 26px;
+        height: 26px;
+      }
+      .brand-tab-name {
+        font-size: 0.8125rem;
+      }
+      .brand-tab-stats {
+        font-size: 0.6875rem;
+      }
+      .surface {
+        padding: 12px;
+      }
+      .surface-head {
+        flex-wrap: wrap;
+      }
+      .country-grid {
+        max-height: 190px;
+      }
+      .denom-grid {
+        max-height: 175px;
+      }
+      .cockpit {
+        padding: 15px;
+      }
+      .cockpit-ref-price {
+        text-align: left;
+        width: 100%;
+        padding-top: 10px;
+        border-top: 1px dashed var(--border-dark);
+      }
+      .cockpit-price-big {
+        font-size: 1.75rem;
+      }
+      .cockpit-controls {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .cockpit-control-box {
+        flex-wrap: wrap;
+      }
+      .cockpit-select {
+        max-width: 100%;
+        width: 100%;
+        min-width: 0;
+      }
+      .offer-row {
+        grid-template-columns: minmax(0, 1fr);
+        padding: 12px;
+      }
+      .offer-right {
+        justify-content: space-between;
+        padding-top: 10px;
+        border-top: 1px dashed var(--border-hairline);
+      }
+      .price-col {
+        text-align: left;
+      }
+      .alert-form,
+      .tools-stack {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      /* iOS Safari 输入框 >= 16px 防止自动放大 */
+      .field-input,
+      .alert-form input,
+      .alert-form select,
+      .cockpit-input,
+      .cockpit-select {
+        font-size: 1rem;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
       }
     }
   </style>
@@ -907,198 +1474,331 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand">
-        <h1>🎁 礼品卡全球实时比价</h1>
-        <div class="meta" id="metaLine">正在加载最新全网行情...</div>
-      </div>
-      <div class="topbar-actions">
-        <button id="btnRefresh" class="btn-action" onclick="refreshData(false)" title="立即拉取最新行情数据">🔄 刷新</button>
-        <button id="btnCollect" class="btn-action primary" onclick="triggerCloudCollect()" title="触发 GitHub Actions 立即重新采集全网最新价格">⚡ 云端重采</button>
-        <div class="seg" role="group" aria-label="结算币种">
-          <button id="btnUsd" class="active" onclick="setDisplayCur('USD')">USDT ($)</button>
-          <button id="btnCny" onclick="setDisplayCur('CNY')">人民币 (¥)</button>
+      <div class="brand-block">
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="svg-ico" viewBox="0 0 24 24" style="width:18px;height:18px;">
+            <rect x="3" y="5" width="18" height="14" rx="2.5"></rect>
+            <path d="M3 10h18"></path>
+            <path d="M7 15h4"></path>
+          </svg>
         </div>
+        <div class="brand-text">
+          <h1 class="brand-title">GiftCard Desk</h1>
+          <div class="brand-meta" id="metaLine">正在同步全网实时行情与国际汇率</div>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <button id="btnRefresh" class="btn" type="button" onclick="refreshData(false)" title="立即拉取最新行情数据">
+          <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"></path><path d="M21 3v5h-5"></path></svg>
+          <span id="btnRefreshText">刷新</span>
+        </button>
+        <button id="btnCollect" class="btn btn-primary" type="button" onclick="triggerCloudCollect()" title="触发 GitHub Actions 立即重新采集全网最新价格">
+          <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"></path></svg>
+          <span id="btnCollectText">云端重采</span>
+        </button>
+        <div class="seg" role="group" aria-label="结算币种">
+          <button id="btnUsd" type="button" class="active" onclick="setDisplayCur('USD')">USDT</button>
+          <button id="btnCny" type="button" onclick="setDisplayCur('CNY')">CNY</button>
+        </div>
+        <button id="btnTheme" class="btn btn-icon-only" type="button" onclick="toggleTheme()" aria-label="切换明暗主题" title="切换明暗主题">
+          <svg id="themeIcon" class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"></path></svg>
+        </button>
       </div>
     </div>
   </header>
 
-  <main class="container">
-    <!-- 品牌系列分组筛选 -->
-    <section class="brand-tabs" id="brandTabs" role="tablist" aria-label="礼品卡系列"></section>
+  <main class="shell">
+    <!-- 品牌系列导航 -->
+    <section class="brand-rail stagger-1" id="brandTabs" role="tablist" aria-label="礼品卡系列"></section>
 
-    <!-- 国家选择 -->
-    <section class="panel">
-      <div class="panel-header">
-        <span class="panel-title">1. 选择国家 / 地区</span>
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
-          <span class="panel-sub" id="countrySummary">-</span>
-          <button type="button" id="btnQuickAlert" class="alert-quick-btn" onclick="quickSubscribeCurrent()">🔔 提醒当前国家补货</button>
-        </div>
-      </div>
-      <input
-        type="search"
-        id="countrySearch"
-        class="search-box"
-        placeholder="搜索国家或币种，例如：美国、日本、土耳其、TR、TRY、JPY..."
-      />
-      <div class="country-grid" id="countryGrid"></div>
-    </section>
+    <!-- 双栏决策工作台 -->
+    <div class="workbench stagger-2">
+      <!-- 左侧选择器 -->
+      <aside class="sidebar-col" aria-label="国家与面值筛选">
+        <section class="surface">
+          <div class="surface-head">
+            <h2 class="surface-title">
+              <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"></path></svg>
+              国家与地区
+            </h2>
+            <button type="button" id="btnQuickAlert" class="quick-bell" onclick="quickSubscribeCurrent()">
+              <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+              <span id="btnQuickAlertText">提醒补货</span>
+            </button>
+          </div>
+          <div class="surface-meta" id="countrySummary" style="margin-bottom:8px;">-</div>
+          <div class="search-wrap">
+            <svg class="svg-ico search-ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+            <input
+              type="search"
+              id="countrySearch"
+              class="field-input"
+              placeholder="搜索国家、代码或币种（如 TR / JPY）"
+              aria-label="搜索国家或币种"
+            />
+          </div>
+          <div class="country-grid" id="countryGrid"></div>
+        </section>
 
-    <!-- 面值选择 -->
-    <section class="panel">
-      <div class="panel-header">
-        <span class="panel-title">2. 选择礼品卡面值规格</span>
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
-          <span class="panel-sub" id="denomHint">-</span>
-          <button type="button" id="btnQuickDenomAlert" class="alert-quick-btn" onclick="quickSubscribeCurrentDenom()">🔔 提醒当前面值补货</button>
-        </div>
-      </div>
-      <div class="denom-row" id="denomRow"></div>
-      <div class="custom-denom">
-        <input type="number" id="customValInput" min="1" step="any" placeholder="输入自定义面值" />
-        <button class="btn-sm" onclick="applyCustomVal()">比价查看</button>
-        <span class="panel-sub" id="customRangeTip"></span>
-      </div>
-    </section>
+        <section class="surface">
+          <div class="surface-head">
+            <h2 class="surface-title">
+              <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16v10H4z"></path><path d="M8 7v10M16 7v10"></path></svg>
+              面值规格
+            </h2>
+            <button type="button" id="btnQuickDenomAlert" class="quick-bell" onclick="quickSubscribeCurrentDenom()">
+              <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+              <span id="btnQuickDenomAlertText">提醒该面值</span>
+            </button>
+          </div>
+          <div class="surface-meta" id="denomHint" style="margin-bottom:10px;">-</div>
+          <div class="denom-grid" id="denomRow"></div>
+          <div class="custom-denom-row">
+            <input type="number" id="customValInput" class="field-input" min="1" step="any" placeholder="自定义面值" aria-label="自定义面值" />
+            <button type="button" class="btn" onclick="applyCustomVal()">比价</button>
+          </div>
+          <div class="range-tip" id="customRangeTip"></div>
+        </section>
+      </aside>
 
-    <!-- 真实汇率参考横幅 -->
-    <div class="fx-banner" id="fxBanner">
-      <span>正在计算真实国际汇率基准...</span>
+      <!-- 右侧核心比价与定价视区 -->
+      <div class="main-col">
+        <!-- 实时定价与利润驾驶舱 -->
+        <section class="cockpit" id="cockpitSection">
+          <div class="cockpit-top">
+            <div class="cockpit-context" id="fxBanner">
+              <div class="cockpit-subject">正在计算国际真实汇率基准</div>
+            </div>
+            <div class="cockpit-ref-price" id="refPriceCol" style="display:none;">
+              <div class="cockpit-price-label">参考人民币售价</div>
+              <div class="cockpit-price-big" id="refPriceValue">¥0.00</div>
+              <div id="refPriceMarginWrap"></div>
+            </div>
+          </div>
+
+          <div id="refPriceBox" style="display:none;">
+            <div class="cockpit-controls">
+              <div class="cockpit-control-box" id="marginFactorBox">
+                <div>
+                  <div class="cockpit-ctrl-label">利润系数</div>
+                  <div class="cockpit-ctrl-sub" id="marginFactorCountry">全规格生效</div>
+                </div>
+                <input
+                  type="number"
+                  id="marginFactorInput"
+                  class="cockpit-input"
+                  step="0.01"
+                  min="0.01"
+                  placeholder="1.17"
+                  aria-label="当前国家利润系数"
+                  oninput="onMarginFactorInput(this.value)"
+                  onblur="onMarginFactorBlur(this)"
+                />
+              </div>
+
+              <div class="cockpit-control-box" id="baseSiteBox">
+                <div style="min-width:0;">
+                  <div class="cockpit-ctrl-label">基准网站</div>
+                  <div class="cockpit-ctrl-sub" id="baseSiteSub">默认最便宜网站</div>
+                </div>
+                <select
+                  id="baseSiteSelect"
+                  class="cockpit-select"
+                  aria-label="参考人民币报价基准网站"
+                  onchange="onBaseSiteChange(this.value)"
+                >
+                  <option value="auto">自动（最便宜）</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 出版级 SVG 利润构成解剖条 -->
+            <div class="cockpit-breakdown" id="marginBreakdownWrap"></div>
+          </div>
+        </section>
+
+        <!-- 出版级 SVG 全网报价偏离图 -->
+        <section class="viz-card" id="spreadVizCard" style="display:none;">
+          <div class="surface-head" style="margin-bottom:8px;">
+            <h2 class="surface-title">
+              <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18h18"></path><path d="M7 15h6M7 10h10M7 6h4"></path></svg>
+              全网汇率偏离分布
+            </h2>
+            <span class="surface-meta">基准虚线 = 100% 国际真实汇率</span>
+          </div>
+          <div class="viz-svg-wrap" id="spreadVizBody"></div>
+        </section>
+
+        <!-- 全网比价排行榜 -->
+        <section class="offer-list" id="offerList" aria-label="平台实时比价排行"></section>
+      </div>
     </div>
 
-    <!-- Apple 系列参考售价框（含利润系数与真实净利率） -->
-    <div class="ref-price-box" id="refPriceBox" style="display: none;">
-      <div class="margin-factor-box" id="marginFactorBox">
-        <div class="margin-factor-meta">
-          <div class="margin-factor-title">【利润系数】</div>
-          <div class="margin-factor-sub" id="marginFactorCountry">全规格生效</div>
+    <!-- 底部运维与提醒区 -->
+    <div class="ops-grid stagger-3">
+      <!-- 缺货恢复供货邮件提醒 -->
+      <section class="surface" id="alertPanel">
+        <div class="surface-head">
+          <h2 class="surface-title">
+            <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+            缺货恢复供货邮件提醒
+          </h2>
+          <span class="surface-meta" id="alertSummary">当上游缺货网站恢复供货时自动发邮件</span>
         </div>
-        <input
-          type="number"
-          id="marginFactorInput"
-          class="margin-factor-input"
-          step="0.01"
-          min="0.01"
-          placeholder="1.17"
-          aria-label="当前国家利润系数"
-          oninput="onMarginFactorInput(this.value)"
-          onblur="onMarginFactorBlur(this)"
-        />
-      </div>
-      <div class="base-site-box" id="baseSiteBox">
-        <div class="margin-factor-meta">
-          <div class="margin-factor-title">【基准网站】</div>
-          <div class="margin-factor-sub" id="baseSiteSub">默认最便宜网站</div>
+
+        <div class="alert-form">
+          <select id="alertBrandSelect" aria-label="提醒系列" onchange="populateAlertFaceValues()">
+            <option value="apple">Apple 系列</option>
+            <option value="playstation">PlayStation 系列</option>
+            <option value="xbox">Xbox 系列</option>
+            <option value="steam">Steam 系列</option>
+          </select>
+          <input
+            type="text"
+            id="alertCountryInput"
+            list="alertCountryDatalist"
+            placeholder="国家代码 (如 TR)"
+            style="text-transform: uppercase;"
+            aria-label="提醒国家代码"
+            oninput="populateAlertFaceValues()"
+          />
+          <datalist id="alertCountryDatalist"></datalist>
+          <input
+            type="number"
+            id="alertFaceValueInput"
+            list="alertFaceValueDatalist"
+            min="0.01"
+            step="any"
+            placeholder="指定规格（可选）"
+            aria-label="提醒指定规格面值"
+          />
+          <datalist id="alertFaceValueDatalist"></datalist>
+          <select id="alertSiteSelect" aria-label="提醒网站范围">
+            <option value="*">全部网站（按站点追踪）</option>
+          </select>
+          <button type="button" class="btn btn-primary" onclick="addAlertRuleFromForm()">
+            <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg>
+            添加
+          </button>
         </div>
-        <select
-          id="baseSiteSelect"
-          class="base-site-select"
-          aria-label="参考人民币报价基准网站"
-          onchange="onBaseSiteChange(this.value)"
-        >
-          <option value="auto">自动（最便宜）</option>
-        </select>
-      </div>
-      <div class="ref-price-right-col">
-        <div class="ref-price-value" id="refPriceValue"></div>
-        <div class="ref-price-bottom" id="refPriceMarginWrap"></div>
-      </div>
+
+        <div class="alert-list" id="alertList"></div>
+
+        <div class="alert-footer">
+          <span class="surface-meta" id="alertDirtyTip">已与云端同步</span>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" id="btnSaveAlerts" class="btn btn-primary" onclick="saveAlertsToGithub()" disabled>
+              <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><path d="M17 21v-8H7v8M7 3v5h8"></path></svg>
+              <span id="btnSaveAlertsText">保存到云端</span>
+            </button>
+            <button type="button" class="btn" onclick="copyAlertsJson()">复制 JSON</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 15 大监控平台数据链路覆盖矩阵 -->
+      <section class="surface">
+        <div class="surface-head">
+          <h2 class="surface-title" id="siteCountTitle">
+            <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="6" rx="1.5"></rect><rect x="2" y="15" width="20" height="6" rx="1.5"></rect><path d="M6 6h.01M6 18h.01"></path></svg>
+            监控站点数据链路状态
+          </h2>
+          <span class="surface-meta num" id="totalStats">-</span>
+        </div>
+
+        <div class="pipeline-groups" id="statusGrid"></div>
+
+        <div class="tools-stack">
+          <details class="tool-drawer">
+            <summary>
+              <span>本地手动覆盖 / 导入浏览器采集 JSON</span>
+              <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
+            </summary>
+            <p class="surface-meta" style="margin:8px 0 0;">
+              临时叠加本地采集报价 JSON 或 browser-cache.json 内容（仅保存在当前浏览器本地）。
+            </p>
+            <textarea id="importArea" class="import-box" placeholder="粘贴 offers 数组 JSON 或完整 browser-cache.json 内容"></textarea>
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <button type="button" class="btn btn-primary" onclick="importCustomOffers()">导入并比价</button>
+              <button type="button" class="btn" onclick="clearImported()">清除本地导入</button>
+            </div>
+          </details>
+
+          <details class="tool-drawer">
+            <summary>
+              <span>云端重采 / 补货提醒密钥管理</span>
+              <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
+            </summary>
+            <p class="surface-meta" style="margin:8px 0;">
+              「云端重采」需 <strong>Actions: Read and write</strong>；网页端保存「补货提醒」需 <strong>Contents: Read and write</strong>。密钥仅存在当前浏览器 <code>localStorage</code>。
+            </p>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <button type="button" class="btn" onclick="setGithubToken()">设置 / 更换 Token</button>
+              <button type="button" class="btn" onclick="clearGithubToken()">清除 Token</button>
+              <span class="surface-meta" id="tokenStatusTip"></span>
+            </div>
+          </details>
+        </div>
+      </section>
     </div>
-
-    <!-- 比价排行榜 -->
-    <section class="offer-list" id="offerList"></section>
-
-    <!-- 缺货恢复供货邮件提醒 -->
-    <section class="panel" id="alertPanel" style="margin-top: 16px;">
-      <div class="panel-header">
-        <span class="panel-title">🔔 缺货恢复供货邮件提醒</span>
-        <span class="panel-sub" id="alertSummary">当上游缺货的网站恢复供货时自动发邮件</span>
-      </div>
-      <div class="alert-form">
-        <select id="alertBrandSelect" aria-label="提醒系列" onchange="populateAlertFaceValues()">
-          <option value="apple">🍎 Apple 系列</option>
-          <option value="playstation">🎮 PlayStation 系列</option>
-          <option value="xbox">❎ Xbox 系列</option>
-          <option value="steam">🕹️ Steam 系列</option>
-        </select>
-        <input
-          type="text"
-          id="alertCountryInput"
-          list="alertCountryDatalist"
-          placeholder="国家代码，如 TR / US / JP"
-          style="width: 145px; text-transform: uppercase;"
-          aria-label="提醒国家代码"
-          oninput="populateAlertFaceValues()"
-        />
-        <datalist id="alertCountryDatalist"></datalist>
-        <input
-          type="number"
-          id="alertFaceValueInput"
-          list="alertFaceValueDatalist"
-          min="0.01"
-          step="any"
-          placeholder="规格面值（留空=全部）"
-          style="width: 160px;"
-          aria-label="提醒指定规格面值"
-        />
-        <datalist id="alertFaceValueDatalist"></datalist>
-        <select id="alertSiteSelect" aria-label="提醒网站范围">
-          <option value="*">全部网站（按站点追踪）</option>
-        </select>
-        <button type="button" class="btn-sm" onclick="addAlertRuleFromForm()">+ 添加提醒</button>
-      </div>
-      <div class="alert-list" id="alertList"></div>
-      <div class="alert-footer">
-        <span class="panel-sub" id="alertDirtyTip">已与云端同步</span>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" id="btnSaveAlerts" class="btn-action primary" onclick="saveAlertsToGithub()" disabled>☁️ 保存到云端</button>
-          <button type="button" class="btn-action" onclick="copyAlertsJson()">📋 复制 JSON</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- 监控平台状态总览 -->
-    <section class="panel" style="margin-top: 16px;">
-      <div class="panel-header">
-        <span class="panel-title" id="siteCountTitle">3. 监控站点覆盖状态</span>
-        <span class="panel-sub" id="totalStats">-</span>
-      </div>
-      <div class="status-grid" id="statusGrid"></div>
-
-      <details style="margin-top: 12px;">
-        <summary>本地手动覆盖 / 临时导入浏览器采集 JSON</summary>
-        <p class="panel-sub" style="margin: 6px 0;">
-          若在手机端需要临时叠加本地采集的报价 JSON（或浏览器缓存内容），粘贴到下方点击应用（仅保存在当前浏览器本地）。
-        </p>
-        <textarea id="importArea" class="import-box" placeholder='粘贴 offers 数组 JSON 或完整 browser-cache.json 内容'></textarea>
-        <div style="display:flex; gap:8px; margin-top:8px;">
-          <button class="btn-sm" onclick="importCustomOffers()">导入并比价</button>
-          <button class="btn-sm" style="background:#6b7280;" onclick="clearImported()">清除本地导入</button>
-        </div>
-      </details>
-
-      <details style="margin-top: 10px;">
-        <summary>云端重采 / 补货提醒密钥管理（仅本地保存）</summary>
-        <p class="panel-sub" style="margin: 6px 0;">
-          点击顶部「⚡ 云端重采」需 <strong>Actions: Read and write</strong> 权限；在网页端保存「🔔 补货提醒」需同时勾选 <strong>Contents: Read and write</strong> 权限。Token 仅保存在当前浏览器 <code>localStorage</code>。
-        </p>
-        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <button class="btn-sm" onclick="setGithubToken()">设置 / 更换 GitHub Token</button>
-          <button class="btn-sm" style="background:#6b7280;" onclick="clearGithubToken()">清除本地 Token</button>
-          <span class="panel-sub" id="tokenStatusTip"></span>
-        </div>
-      </details>
-    </section>
   </main>
 
   <script>
+    /* =====================================================================
+       品牌与图标定义（纯矢量 SVG，零 Emoji 图标）
+       ===================================================================== */
+    const BRAND_SVG = {
+      apple: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24" style="width:17px;height:17px;"><path d="M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z"></path><path d="M10 2c1 .5 2 2 2 5"></path></svg>`,
+      playstation: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24" style="width:17px;height:17px;"><rect x="2" y="6" width="20" height="12" rx="4"></rect><path d="M6 12h4M8 10v4"></path><circle cx="15.5" cy="10.5" r="0.8" fill="currentColor"></circle><circle cx="17.5" cy="13.5" r="0.8" fill="currentColor"></circle></svg>`,
+      xbox: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24" style="width:17px;height:17px;"><circle cx="12" cy="12" r="9"></circle><path d="m7.5 7.5 9 9M16.5 7.5l-9 9"></path></svg>`,
+      steam: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24" style="width:17px;height:17px;"><circle cx="12" cy="12" r="9"></circle><circle cx="15" cy="9.5" r="2.2"></circle><circle cx="9.5" cy="15" r="1.8"></circle><path d="M13.2 11 11 13.5"></path></svg>`,
+    };
+
     const BRAND_META = [
-      { id: "apple", name: "Apple 系列", icon: "🍎" },
-      { id: "playstation", name: "PlayStation 系列", icon: "🎮" },
-      { id: "xbox", name: "Xbox 系列", icon: "❎" },
-      { id: "steam", name: "Steam 系列", icon: "🕹️" },
+      { id: "apple", name: "Apple 系列" },
+      { id: "playstation", name: "PlayStation 系列" },
+      { id: "xbox", name: "Xbox 系列" },
+      { id: "steam", name: "Steam 系列" },
     ];
 
+    const PIPELINE_GROUPS = [
+      { id: "api", title: "直连 API 通道", siteIds: ["tamana", "cryptorefills", "coinsbee", "coingate", "instantgaming"] },
+      { id: "ssr", title: "网页 SSR 抓取通道", siteIds: ["tokenstore", "bytetopup", "bitgift", "recharge", "driffle", "turgame", "oyunfor"] },
+      { id: "browser", title: "浏览器快照通道", siteIds: ["bitrefill", "kryptomate", "loaded"] },
+    ];
+
+    /* =====================================================================
+       明暗主题管理
+       ===================================================================== */
+    function applyTheme(theme) {
+      document.documentElement.setAttribute("data-theme", theme);
+      localStorage.setItem("monitor_theme", theme);
+      const icon = document.getElementById("themeIcon");
+      if (icon) {
+        icon.innerHTML = theme === "dark"
+          ? `<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>`
+          : `<path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"></path>`;
+      }
+    }
+
+    function toggleTheme() {
+      const cur = document.documentElement.getAttribute("data-theme") || "light";
+      applyTheme(cur === "dark" ? "light" : "dark");
+    }
+
+    (function initTheme() {
+      const saved = localStorage.getItem("monitor_theme");
+      if (saved === "dark" || saved === "light") {
+        applyTheme(saved);
+      } else {
+        applyTheme("light");
+      }
+    })();
+
+    /* =====================================================================
+       核心业务状态与计算逻辑（严格保持原公式与存储键零改动）
+       ===================================================================== */
     let appData = null;
     let displayCur = localStorage.getItem("apple_disp_cur") || "USD";
     let selectedBrand = localStorage.getItem("monitor_brand") || "apple";
@@ -1122,6 +1822,14 @@
         return "¥" + (usd * cnyRate).toFixed(2);
       }
       return "$" + usd.toFixed(2);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
     }
 
     function setDisplayCur(cur) {
@@ -1182,9 +1890,14 @@
         const cCount = new Set(list.map((o) => o.country)).size;
         const active = b.id === selectedBrand ? "active" : "";
         return `
-          <button class="brand-tab ${active}" role="tab" aria-selected="${b.id === selectedBrand}" onclick="selectBrand('${b.id}')">
-            <span class="b-title">${b.icon} ${b.name}</span>
-            <span class="b-meta">${cCount} 国 · ${list.length} 条报价</span>
+          <button class="brand-tab ${active}" type="button" role="tab" aria-selected="${b.id === selectedBrand}" onclick="selectBrand('${b.id}')">
+            <div class="brand-tab-left">
+              <span class="brand-tab-ico">${BRAND_SVG[b.id] || ""}</span>
+              <div>
+                <div class="brand-tab-name">${b.name}</div>
+                <div class="brand-tab-stats num">${cCount} 国 / ${list.length} 报价</div>
+              </div>
+            </div>
           </button>
         `;
       }).join("");
@@ -1219,10 +1932,9 @@
       const offers = getBrandOffers();
       const countryMap = { ...(appData?.countries || {}) };
 
-      // 若导入了新国家则补充
       for (const o of offers) {
         if (!countryMap[o.country]) {
-          countryMap[o.country] = { code: o.country, name: o.country, en: o.country, flag: "🏳️", currency: o.currency };
+          countryMap[o.country] = { code: o.country, name: o.country, en: o.country, flag: "", currency: o.currency };
         }
       }
 
@@ -1246,16 +1958,21 @@
       });
 
       const curBrand = BRAND_META.find((b) => b.id === selectedBrand);
-      document.getElementById("countrySummary").textContent = `${curBrand?.name || ""} · 共覆盖 ${allCodes.length} 个国家/地区`;
+      document.getElementById("countrySummary").textContent = `${curBrand?.name || ""} 共覆盖 ${allCodes.length} 个国家/地区`;
       const grid = document.getElementById("countryGrid");
       grid.innerHTML = filtered
         .map((cc) => {
-          const m = countryMap[cc] || { name: cc, flag: "🏳️", currency: "" };
+          const m = countryMap[cc] || { name: cc, flag: "", currency: "" };
           const sCount = sitesByCountry[cc]?.size || 0;
           const active = cc === selectedCountry ? "active" : "";
-          return `<button class="chip ${active}" onclick="selectCountry('${cc}')">${m.flag || ""} ${m.name} <span class="cnt">${cc}·${sCount}站</span></button>`;
+          return `<button type="button" class="chip ${active}" onclick="selectCountry('${cc}')">${m.flag || ""} ${escapeHtml(m.name)} <span class="cnt">${cc} ${sCount}站</span></button>`;
         })
         .join("");
+
+      const activeCountryBtn = grid.querySelector(".chip.active");
+      if (activeCountryBtn) {
+        grid.scrollTop = Math.max(0, activeCountryBtn.offsetTop - grid.clientHeight / 2 + activeCountryBtn.offsetHeight / 2);
+      }
     }
 
     function selectCountry(cc) {
@@ -1307,7 +2024,6 @@
       const fixedVals = [...new Set(curOffers.filter((o) => o.type === "fixed").map((o) => o.faceValue))].sort((a, b) => a - b);
       const ranges = curOffers.filter((o) => o.type === "range");
 
-      // 合并固定面值与常见区间标准档位
       const standardCandidates = [5, 10, 15, 20, 25, 30, 50, 100, 150, 200, 500, 1000, 1500, 3000, 5000, 10000];
       const mergedVals = new Set(fixedVals);
       for (const r of ranges) {
@@ -1351,20 +2067,25 @@
         selectedFaceValue = ranked[0]?.v ?? sortedVals[0] ?? 10;
       }
 
-      document.getElementById("denomHint").textContent = `面值币种: ${selectedCurrency}`;
+      document.getElementById("denomHint").textContent = `面值币种 ${selectedCurrency}`;
       const row = document.getElementById("denomRow");
       row.innerHTML = sortedVals
         .map((v) => {
           const active = v === selectedFaceValue ? "active" : "";
-          return `<button class="denom-btn ${active}" onclick="selectDenom(${v})">${v} ${selectedCurrency}</button>`;
+          return `<button type="button" class="denom-btn ${active}" onclick="selectDenom(${v})">${v} ${selectedCurrency}</button>`;
         })
         .join("");
 
       const rangeTip = ranges.length
-        ? `支持自定义区间: ${Math.min(...ranges.map((r) => r.minFaceValue))} ~ ${Math.max(...ranges.map((r) => r.maxFaceValue))} ${selectedCurrency}`
+        ? `支持自定义区间 ${Math.min(...ranges.map((r) => r.minFaceValue))} ~ ${Math.max(...ranges.map((r) => r.maxFaceValue))} ${selectedCurrency}`
         : "当前国家均为固定面值";
       document.getElementById("customRangeTip").textContent = rangeTip;
       document.getElementById("customValInput").value = selectedFaceValue ?? "";
+
+      const activeDenomBtn = row.querySelector(".denom-btn.active");
+      if (activeDenomBtn) {
+        row.scrollTop = Math.max(0, activeDenomBtn.offsetTop - row.clientHeight / 2 + activeDenomBtn.offsetHeight / 2);
+      }
     }
 
     function selectDenom(v) {
@@ -1390,7 +2111,6 @@
 
     function getBrandCountryKey(countryCode, brand = selectedBrand) {
       if (!countryCode) return "";
-      // Apple 系列沿用旧版国家代码 key，确保历史已保存配置零丢失；其余系列按 brand:country 独立存储
       return !brand || brand === "apple" ? countryCode : `${brand}:${countryCode}`;
     }
 
@@ -1478,25 +2198,132 @@
       }
     }
 
+    /* =====================================================================
+       出版级原生 SVG 可视化 1：定价利润构成条（成本 / 1.6%平台费 / 净利润）
+       ===================================================================== */
+    function renderMarginBreakdownSvg(costCny, platformFeeCny, netProfitCny, refPriceCny) {
+      const el = document.getElementById("marginBreakdownWrap");
+      if (!el) return;
+      if (!(refPriceCny > 0)) {
+        el.innerHTML = "";
+        return;
+      }
+      const total = Math.max(refPriceCny, costCny + platformFeeCny);
+      const costPct = Math.max(0, Math.min(100, (costCny / total) * 100));
+      const feePct = Math.max(0, Math.min(100 - costPct, (platformFeeCny / total) * 100));
+      const profitPct = Math.max(0, 100 - costPct - feePct);
+      const isNeg = netProfitCny < 0;
+
+      el.innerHTML = `
+        <svg viewBox="0 0 600 12" width="100%" height="12" preserveAspectRatio="none" role="img" aria-label="成本、平台费与净利润占比条" style="display:block;border-radius:4px;overflow:hidden;">
+          <rect x="0" y="0" width="600" height="12" fill="#272c36"></rect>
+          <rect x="0" y="0" width="${(costPct * 6).toFixed(2)}" height="12" fill="#64748b"></rect>
+          <rect x="${(costPct * 6).toFixed(2)}" y="0" width="${(feePct * 6).toFixed(2)}" height="12" fill="#f59e0b"></rect>
+          ${!isNeg ? `<rect x="${((costPct + feePct) * 6).toFixed(2)}" y="0" width="${(profitPct * 6).toFixed(2)}" height="12" fill="#10b981"></rect>` : ""}
+        </svg>
+        <div class="breakdown-legend num">
+          <span class="legend-item"><span class="legend-swatch" style="background:#64748b;"></span>进货成本 ¥${costCny.toFixed(2)} (${((costCny / refPriceCny) * 100).toFixed(1)}%)</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#f59e0b;"></span>平台费 1.6% ¥${platformFeeCny.toFixed(2)}</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:${isNeg ? "#f87171" : "#10b981"};"></span>${isNeg ? "亏损" : "净利润"} ¥${netProfitCny.toFixed(2)} (${((netProfitCny / refPriceCny) * 100).toFixed(2)}%)</span>
+        </div>
+      `;
+    }
+
+    /* =====================================================================
+       出版级原生 SVG 可视化 2：全网报价与真实汇率偏离对比图
+       ===================================================================== */
+    function renderSpreadViz(computed, bestOffer, matchedBaseOffer) {
+      const card = document.getElementById("spreadVizCard");
+      const body = document.getElementById("spreadVizBody");
+      if (!card || !body) return;
+
+      const rows = computed.filter((x) => x.inStock).slice(0, 8);
+      if (rows.length < 2) {
+        card.style.display = "none";
+        return;
+      }
+
+      const ratios = rows.map((r) => r.calcFxRatio);
+      const minR = Math.min(92, Math.floor(Math.min(...ratios) - 3));
+      const maxR = Math.max(108, Math.ceil(Math.max(...ratios) + 4));
+      const span = Math.max(10, maxR - minR);
+
+      const width = 680;
+      const labelW = 118;
+      const valueW = 148;
+      const plotW = width - labelW - valueW;
+      const rowH = 30;
+      const topPad = 18;
+      const height = topPad + rows.length * rowH + 10;
+
+      const xOf = (ratio) => labelW + ((ratio - minR) / span) * plotW;
+      const baseLineX = xOf(100);
+
+      const barsSvg = rows
+        .map((o, i) => {
+          const y = topPad + i * rowH;
+          const xVal = xOf(o.calcFxRatio);
+          const xStart = Math.min(baseLineX, xVal);
+          const barW = Math.max(3, Math.abs(xVal - baseLineX));
+          const isBest = o === bestOffer;
+          const isBase = matchedBaseOffer && o === matchedBaseOffer;
+          const isSave = o.diffPctFromReal <= 0;
+          const fill = isSave ? "var(--signal-save)" : (isBase ? "var(--signal-accent)" : "var(--border-strong)");
+          const labelFill = isBest || isBase ? "var(--ink-primary)" : "var(--ink-secondary)";
+          const diffStr = isSave
+            ? `-${Math.abs(o.diffPctFromReal).toFixed(2)}%`
+            : `+${o.diffPctFromReal.toFixed(2)}%`;
+
+          return `
+            <g>
+              <line x1="${labelW}" y1="${y + 13}" x2="${labelW + plotW}" y2="${y + 13}" stroke="var(--border-hairline)" stroke-width="1"></line>
+              <text x="${labelW - 10}" y="${y + 17}" text-anchor="end" font-size="12" font-weight="${isBest || isBase ? "700" : "500"}" fill="${labelFill}" font-family="var(--font-sans)">${escapeHtml(o.siteName)}</text>
+              <rect x="${xStart.toFixed(1)}" y="${y + 6}" width="${barW.toFixed(1)}" height="14" rx="3" fill="${fill}" opacity="${isBest || isBase ? "0.95" : "0.78"}"></rect>
+              <circle cx="${xVal.toFixed(1)}" cy="${y + 13}" r="3.5" fill="${fill}"></circle>
+              <text x="${labelW + plotW + 10}" y="${y + 17}" font-size="11.5" font-weight="600" fill="${isSave ? "var(--signal-save)" : "var(--ink-primary)"}" font-family="var(--font-mono)">${fmtMoney(o.calcPayUsd)} (${diffStr})</text>
+            </g>
+          `;
+        })
+        .join("");
+
+      body.innerHTML = `
+        <svg class="viz-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="全网平台报价与真实汇率偏离图">
+          <text x="${baseLineX.toFixed(1)}" y="11" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink-muted)" font-family="var(--font-mono)">100% 实时汇率</text>
+          ${barsSvg}
+          <line x1="${baseLineX.toFixed(1)}" y1="15" x2="${baseLineX.toFixed(1)}" y2="${height - 4}" stroke="var(--ink-primary)" stroke-width="1.25" stroke-dasharray="3 3" opacity="0.55"></line>
+        </svg>
+      `;
+      card.style.display = "block";
+    }
+
+    /* =====================================================================
+       渲染比价排行与驾驶舱（所有公式与老版完全一致）
+       ===================================================================== */
     function renderOffers() {
       const listEl = document.getElementById("offerList");
       const fxBanner = document.getElementById("fxBanner");
       const refPriceBox = document.getElementById("refPriceBox");
+      const refPriceCol = document.getElementById("refPriceCol");
       const refPriceValueEl = document.getElementById("refPriceValue");
       const refPriceMarginWrap = document.getElementById("refPriceMarginWrap");
+      const spreadVizCard = document.getElementById("spreadVizCard");
+
       const hideRefPriceBox = () => {
         if (refPriceBox) refPriceBox.style.display = "none";
+        if (refPriceCol) refPriceCol.style.display = "none";
         if (refPriceValueEl) refPriceValueEl.textContent = "";
         if (refPriceMarginWrap) refPriceMarginWrap.innerHTML = "";
+        if (spreadVizCard) spreadVizCard.style.display = "none";
       };
+
       const fv = Number(selectedFaceValue);
       const cur = selectedCurrency;
       const rate = cur === "USD" || cur === "USDT" ? 1 : appData?.rateInfo?.rates?.[cur];
 
       if (!(fv > 0) || !(rate > 0)) {
         hideRefPriceBox();
-        fxBanner.innerHTML = "<span>请选择国家与面值以查看比价</span>";
-        listEl.innerHTML = `<div class="panel empty">暂无该国汇率或报价数据</div>`;
+        fxBanner.innerHTML = `<div class="cockpit-subject">请选择国家与面值查看实时比价</div>`;
+        listEl.innerHTML = `<div class="surface empty-box">暂无该国汇率或报价数据</div>`;
         return;
       }
 
@@ -1504,12 +2331,18 @@
       const cnyRate = appData?.rateInfo?.rates?.CNY || 7;
       const cMeta = appData?.countries?.[selectedCountry] || { name: selectedCountry, flag: "" };
       const curBrand = BRAND_META.find((b) => b.id === selectedBrand);
+
       fxBanner.innerHTML = `
-        <div>
-          ${cMeta.flag || ""} <strong>${curBrand?.name || ""} · ${cMeta.name} ${fv} ${cur}</strong> 按国际真实汇率值：
-          <strong>$${realUsd.toFixed(2)} USD</strong>（≈ <strong>¥${(realUsd * cnyRate).toFixed(2)} CNY</strong>）
+        <div class="cockpit-subject">
+          <span>${cMeta.flag || ""}</span>
+          <span>${escapeHtml(curBrand?.name || "")}</span>
+          <span>${escapeHtml(cMeta.name)}</span>
+          <span class="num">${fv} ${escapeHtml(cur)}</span>
         </div>
-        <div class="panel-sub">实时汇率: 1 USD = ${rate.toFixed(4)} ${cur}</div>
+        <div class="cockpit-fx-row num">
+          <span>国际汇率折算 <strong>$${realUsd.toFixed(2)} USD</strong> (≈ <strong>¥${(realUsd * cnyRate).toFixed(2)}</strong>)</span>
+          <span>1 USD = ${rate.toFixed(4)} ${escapeHtml(cur)}</span>
+        </div>
       `;
 
       // 筛选当前品牌+国家+币种中匹配该面值的报价（精确固定面值 或 涵盖该面值的区间卡）
@@ -1530,7 +2363,7 @@
 
       if (!candidates.length) {
         hideRefPriceBox();
-        listEl.innerHTML = `<div class="panel empty">暂无平台提供 <b>${fv} ${cur}</b> 的报价，请尝试点击上方其他标准面值按钮。</div>`;
+        listEl.innerHTML = `<div class="surface empty-box">暂无平台提供 <strong class="num">${fv} ${escapeHtml(cur)}</strong> 的报价，请尝试切换其他面值或订阅补货提醒。</div>`;
         return;
       }
 
@@ -1551,7 +2384,6 @@
       const bestOffer = inStockList[0] || computed[0];
       const secondOffer = inStockList[1];
 
-      // 解析当前系列+国家设定的基准网站（未设置或当前面值无报价时回退至最便宜网站）
       const savedBaseSiteId = getCountryBaseSite(selectedCountry, selectedBrand);
       let matchedBaseOffer = null;
       if (savedBaseSiteId !== "auto") {
@@ -1562,7 +2394,7 @@
       }
       const refOffer = matchedBaseOffer || bestOffer;
 
-      // 全 4 大系列（Apple / PlayStation / Xbox / Steam）统一显示参考售价卡片
+      // 渲染全系列参考售价驾驶舱（公式严格不变）
       if (refPriceBox && refOffer) {
         const marginFactor = getCountryMargin(selectedCountry, selectedBrand);
         const refDisplayUsd = Number(refOffer.calcPayUsd.toFixed(2));
@@ -1573,11 +2405,13 @@
         const netProfitCny = refPriceCny - costCny - platformFeeCny;
         const grossMarginPct = refPriceCny > 0 ? ((refPriceCny - costCny) / refPriceCny) * 100 : 0;
         const realNetMarginPct = grossMarginPct - platformFeeRate * 100;
+
         const marginCountryEl = document.getElementById("marginFactorCountry");
         const marginInputEl = document.getElementById("marginFactorInput");
         const baseSiteSelectEl = document.getElementById("baseSiteSelect");
         const baseSiteSubEl = document.getElementById("baseSiteSub");
-        if (marginCountryEl) marginCountryEl.textContent = `${cMeta.name} · 全规格生效`;
+
+        if (marginCountryEl) marginCountryEl.textContent = `${cMeta.name} 全规格生效`;
         if (marginInputEl && document.activeElement !== marginInputEl) {
           marginInputEl.value = marginFactor;
         }
@@ -1587,14 +2421,14 @@
           for (const item of computed) {
             if (seenSiteIds.has(item.siteId)) continue;
             seenSiteIds.add(item.siteId);
-            const stockTip = item.inStock ? "" : " · 暂缺货";
+            const stockTip = item.inStock ? "" : " (暂缺货)";
             siteOptions.push(
-              `<option value="${item.siteId}">${item.siteName} ($${item.calcPayUsd.toFixed(2)}${stockTip})</option>`
+              `<option value="${item.siteId}">${escapeHtml(item.siteName)} ($${item.calcPayUsd.toFixed(2)}${stockTip})</option>`
             );
           }
           if (savedBaseSiteId !== "auto" && !seenSiteIds.has(savedBaseSiteId)) {
             const savedName = appData?.sites?.[savedBaseSiteId]?.name || savedBaseSiteId;
-            siteOptions.push(`<option value="${savedBaseSiteId}">${savedName}（本面值无报价）</option>`);
+            siteOptions.push(`<option value="${savedBaseSiteId}">${escapeHtml(savedName)} (本面值无报价)</option>`);
           }
           baseSiteSelectEl.innerHTML = `<option value="auto">自动（最便宜）</option>${siteOptions.join("")}`;
           baseSiteSelectEl.value = savedBaseSiteId;
@@ -1605,7 +2439,7 @@
             baseSiteSubEl.textContent = `当前按最便宜：${bestOffer.siteName}`;
           } else if (matchedBaseOffer) {
             const stockNote = matchedBaseOffer.inStock ? "全规格生效" : "该站暂缺货";
-            baseSiteSubEl.textContent = `已锁定 ${matchedBaseOffer.siteName} · ${stockNote}`;
+            baseSiteSubEl.textContent = `已锁定 ${matchedBaseOffer.siteName} (${stockNote})`;
           } else {
             const savedName = appData?.sites?.[savedBaseSiteId]?.name || savedBaseSiteId;
             baseSiteSubEl.textContent = `${savedName} 无此面值，暂按 ${bestOffer.siteName}`;
@@ -1613,97 +2447,115 @@
         }
         if (refPriceValueEl) refPriceValueEl.textContent = `¥${refPriceCny.toFixed(2)}`;
         if (refPriceMarginWrap) {
-          refPriceMarginWrap.innerHTML = `<span class="ref-price-margin ${realNetMarginPct < 0 ? "neg" : ""}">真实净利率 ${realNetMarginPct.toFixed(2)}%（净利润 ¥${netProfitCny.toFixed(2)}）<span class="ref-margin-detail">=净利率 ${grossMarginPct.toFixed(2)}%-1.6%（平台费 ¥${platformFeeCny.toFixed(2)}）</span></span>`;
+          refPriceMarginWrap.innerHTML = `
+            <div class="cockpit-margin-line num ${realNetMarginPct < 0 ? "neg" : ""}">
+              真实净利率 ${realNetMarginPct.toFixed(2)}%（净利润 ¥${netProfitCny.toFixed(2)}）
+              <span class="cockpit-margin-detail">毛利率 ${grossMarginPct.toFixed(2)}% − 1.6% 平台费 ¥${platformFeeCny.toFixed(2)}</span>
+            </div>
+          `;
         }
-        refPriceBox.style.display = "flex";
+        renderMarginBreakdownSvg(costCny, platformFeeCny, netProfitCny, refPriceCny);
+        refPriceBox.style.display = "block";
+        if (refPriceCol) refPriceCol.style.display = "block";
       } else {
         hideRefPriceBox();
       }
 
+      // 渲染 SVG 报价偏离对比图
+      renderSpreadViz(computed, bestOffer, matchedBaseOffer);
+
+      // 渲染排行榜列表
       listEl.innerHTML = computed
         .map((o, idx) => {
           const isBest = o === bestOffer && o.inStock;
           const isBaseSelected = savedBaseSiteId !== "auto" && o === matchedBaseOffer;
           const saveVsSecond = isBest && secondOffer ? secondOffer.calcPayUsd - o.calcPayUsd : 0;
 
-          const ratioText =
+          const ratioTag =
             o.diffPctFromReal <= 0
-              ? `<span class="badge badge-save">真实汇率 ${o.calcFxRatio.toFixed(2)}% · 省 ${Math.abs(o.diffPctFromReal).toFixed(2)}%</span>`
-              : `<span class="badge badge-prem">真实汇率 ${o.calcFxRatio.toFixed(2)}% · 溢价 +${o.diffPctFromReal.toFixed(2)}%</span>`;
+              ? `<span class="tag tag-save num">汇率 ${o.calcFxRatio.toFixed(2)}% 省 ${Math.abs(o.diffPctFromReal).toFixed(2)}%</span>`
+              : `<span class="tag tag-prem num">汇率 ${o.calcFxRatio.toFixed(2)}% +${o.diffPctFromReal.toFixed(2)}%</span>`;
 
-          let changeHtml = `<span class="badge badge-flat">价格平稳</span>`;
+          let changeTag = `<span class="tag tag-neutral">价格平稳</span>`;
           if (o.diffPct !== null && o.diffPct !== undefined && Math.abs(o.diffPct) >= 0.01) {
             if (o.diffPct < 0) {
-              changeHtml = `<span class="badge badge-down">↓ 降 ${Math.abs(o.diffPct).toFixed(2)}%</span>`;
+              changeTag = `<span class="tag tag-save num">降 ${Math.abs(o.diffPct).toFixed(2)}%</span>`;
             } else {
-              changeHtml = `<span class="badge badge-up">↑ 涨 +${o.diffPct.toFixed(2)}%</span>`;
+              changeTag = `<span class="tag tag-danger num">涨 +${o.diffPct.toFixed(2)}%</span>`;
             }
           } else if (o.prevPayUsd === null) {
-            changeHtml = `<span class="badge badge-flat">首次基准</span>`;
+            changeTag = `<span class="tag tag-neutral">首次基准</span>`;
           }
 
-          const typeBadge =
+          const typeTag =
             o.type === "range"
-              ? `<span class="badge badge-range">自定义区间 (${o.minFaceValue}~${o.maxFaceValue})</span>`
-              : `<span class="badge badge-flat">固定面值</span>`;
+              ? `<span class="tag tag-info num">区间 ${o.minFaceValue}~${o.maxFaceValue}</span>`
+              : `<span class="tag tag-neutral">固定面值</span>`;
 
-          let stockBadge = "";
+          let stockTag = "";
           if (!o.inStock || o.stockCount === 0) {
-            stockBadge = `<span class="badge badge-out">暂缺货</span>`;
+            stockTag = `<span class="tag tag-danger">暂缺货</span>`;
           } else if (typeof o.stockCount === "number" && o.stockCount > 0) {
-            const cls = o.stockCount <= 10 ? "badge-stock-low" : "badge-stock";
+            const cls = o.stockCount <= 10 ? "tag-warn" : "tag-save";
             const label = o.stockCount <= 10 ? `低库存 ${o.stockCount} 张` : `库存 ${o.stockCount} 张`;
-            stockBadge = `<span class="badge ${cls}">${label}</span>`;
+            stockTag = `<span class="tag ${cls} num">${label}</span>`;
           }
-          const bestBadge = isBest ? `<span class="badge badge-best">🏆 最便宜</span>` : `<span class="badge badge-flat">#${idx + 1}</span>`;
+
+          const rankHtml = isBest
+            ? `<span class="rank-num best">#1 最低</span>`
+            : `<span class="rank-num">#${idx + 1}</span>`;
           const isFiat = o.paymentType === "fiat";
-          const fiatBadge = isFiat ? `<span class="badge badge-fiat">法币支付</span>` : "";
-          const feeBadge =
-            o.siteId === "driffle"
-              ? `<span class="badge badge-fee">含估算结账服务费</span>`
-              : "";
+          const fiatTag = isFiat ? `<span class="tag tag-fiat">法币支付</span>` : "";
+          const feeTag = o.siteId === "driffle" ? `<span class="tag tag-warn">含估算结账费</span>` : "";
           const staleLabel = getStaleSnapshotLabel(o.siteId, o.updatedAt);
-          const staleBadge = staleLabel ? `<span class="badge badge-stale">⚠️ 旧快照（${staleLabel}）</span>` : "";
-          const saveTip = saveVsSecond > 0.005 ? `<span style="color:var(--green);font-weight:600;">比第2名省 ${fmtMoney(saveVsSecond)}</span>` : "";
+          const staleTag = staleLabel ? `<span class="tag tag-warn">旧快照 ${staleLabel}</span>` : "";
+          const saveTip =
+            saveVsSecond > 0.005
+              ? `<span class="num" style="color:var(--signal-save);font-weight:600;">较第2名省 ${fmtMoney(saveVsSecond)}</span>`
+              : "";
+
           const unitLabel = isFiat
-            ? (displayCur === "USD" ? "USD · 法币" : "CNY · 法币")
+            ? (displayCur === "USD" ? "USD 法币" : "CNY 法币")
             : (displayCur === "USD" ? "USDT" : "CNY");
           const subPriceText = isFiat
             ? (displayCur === "USD"
-              ? `≈ ¥${(o.calcPayUsd * cnyRate).toFixed(2)}（法币结算）`
-              : `≈ $${o.calcPayUsd.toFixed(2)} USD（法币）`)
+              ? `≈ ¥${(o.calcPayUsd * cnyRate).toFixed(2)} 法币`
+              : `≈ $${o.calcPayUsd.toFixed(2)} USD 法币`)
             : (displayCur === "USD"
               ? `≈ ¥${(o.calcPayUsd * cnyRate).toFixed(2)}`
               : `≈ $${o.calcPayUsd.toFixed(2)} USDT`);
 
-          const setBaseBtn = `<button type="button" class="btn-set-base ${isBaseSelected ? "active" : ""}" onclick="toggleBaseSite('${o.siteId}')" title="${isBaseSelected ? "点击取消锁定，恢复默认最便宜基准" : "以该网站报价作为参考人民币售价计算基准"}">${isBaseSelected ? "✓ 当前基准" : "设为基准"}</button>`;
+          const setBaseBtn = `<button type="button" class="btn-set-base ${isBaseSelected ? "active" : ""}" onclick="toggleBaseSite('${o.siteId}')" title="${isBaseSelected ? "点击取消锁定，恢复最便宜基准" : "以该网站报价作为参考售价基准"}">${isBaseSelected ? "当前基准" : "设为基准"}</button>`;
 
           return `
-            <article class="offer-card ${isBest ? "best" : ""} ${isBaseSelected ? "base-selected" : ""} ${o.inStock ? "" : "out"}">
+            <article class="offer-row ${isBest ? "best" : ""} ${isBaseSelected ? "base-selected" : ""} ${o.inStock ? "" : "out"}">
               <div class="offer-left">
-                <div class="site-line">
-                  ${bestBadge}
-                  <span class="site-name">${o.siteName}</span>
-                  ${typeBadge}
-                  ${fiatBadge}
-                  ${feeBadge}
-                  ${staleBadge}
-                  ${stockBadge}
+                <div class="offer-head">
+                  ${rankHtml}
+                  <span class="site-title">${escapeHtml(o.siteName)}</span>
+                  ${typeTag}
+                  ${fiatTag}
+                  ${feeTag}
+                  ${staleTag}
+                  ${stockTag}
                   ${setBaseBtn}
                 </div>
-                <div class="detail-line">
-                  ${ratioText}
-                  ${changeHtml}
+                <div class="offer-meta">
+                  ${ratioTag}
+                  ${changeTag}
                   ${saveTip}
-                  <span>更新: ${fmtTime(o.updatedAt)}</span>
+                  <span class="num">更新 ${fmtTime(o.updatedAt)}</span>
                 </div>
               </div>
               <div class="offer-right">
-                <div>
-                  <div class="pay-price">${fmtMoney(o.calcPayUsd)} <span style="font-size:12px;font-weight:600;color:${isFiat ? "#7e22ce" : "var(--muted)"};">${unitLabel}</span></div>
-                  <div class="panel-sub">${subPriceText}</div>
+                <div class="price-col">
+                  <div class="price-main">${fmtMoney(o.calcPayUsd)}<span class="price-unit ${isFiat ? "fiat" : ""}">${unitLabel}</span></div>
+                  <div class="price-sub">${subPriceText}</div>
                 </div>
-                <a class="buy-link" href="${o.url}" target="_blank" rel="noopener noreferrer">去购买 ↗</a>
+                <a class="buy-btn" href="${escapeHtml(o.url)}" target="_blank" rel="noopener noreferrer">
+                  去购买
+                  <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"></path></svg>
+                </a>
               </div>
             </article>
           `;
@@ -1723,52 +2575,95 @@
         : `${Math.floor(ageMs / (3600 * 1000))}小时前`;
     }
 
+    /* =====================================================================
+       15 大监控站点按采集链路分组展示（Archify 拓扑分区思路）
+       ===================================================================== */
     function renderSiteStatuses() {
       const grid = document.getElementById("statusGrid");
       const sites = appData?.sites || {};
       const entries = Object.entries(sites);
       const titleEl = document.getElementById("siteCountTitle");
-      if (titleEl) titleEl.textContent = `3. 监控站点覆盖状态（共 ${entries.length} 家）`;
+      if (titleEl) {
+        titleEl.innerHTML = `
+          <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="6" rx="1.5"></rect><rect x="2" y="15" width="20" height="6" rx="1.5"></rect><path d="M6 6h.01M6 18h.01"></path></svg>
+          监控站点数据链路（共 ${entries.length} 家）
+        `;
+      }
       const allOffers = getAllOffers();
       const brandOffers = getBrandOffers();
       const curBrand = BRAND_META.find((b) => b.id === selectedBrand);
-      document.getElementById("totalStats").textContent = `${curBrand?.name || ""} ${brandOffers.length} 条 · 全站总计 ${allOffers.length} 条`;
+      document.getElementById("totalStats").textContent = `${curBrand?.name || ""} ${brandOffers.length} 条 / 全站 ${allOffers.length} 条`;
 
       const statusLabel = {
         ok: "API 直连",
         api_ok: "API 直连",
         browser_cache: "浏览器快照",
         stale_cache: "缓存兜底",
-        pending_browser_sync: "待浏览器同步",
-        restricted_or_empty: "需浏览器同步",
+        pending_browser_sync: "待同步",
+        restricted_or_empty: "需浏览器",
         no_key: "未配密钥",
         error: "请求异常",
       };
 
-      grid.innerHTML = entries
-        .map(([id, st]) => {
-          const excluded = isExcludedSiteBrand(id, selectedBrand);
-          const brandStat = st.byBrand?.[selectedBrand];
-          const bCountries = excluded ? 0 : (brandStat ? brandStat.countryCount : st.countryCount);
-          const bOffers = excluded ? 0 : (brandStat ? brandStat.offerCount : st.offerCount);
-          const ok = bOffers > 0;
-          const staleLabel = getStaleSnapshotLabel(id, st.updatedAt);
-          const dotClass = ok ? (st.status === "stale_cache" || staleLabel ? "dot-warn" : "dot-ok") : (st.offerCount > 0 ? "dot-warn" : "dot-err");
-          const fiatTag = st.paymentType === "fiat" ? `<span class="badge badge-fiat" style="margin-left:4px;font-size:10px;">法币</span>` : "";
-          const staleTag = ok && staleLabel ? `<span class="badge badge-stale" style="margin-left:4px;font-size:10px;">⚠️ 旧快照（${staleLabel}）</span>` : "";
-          const stateText = ok ? (statusLabel[st.status] || st.status) : (st.offerCount > 0 ? "本系列暂无" : (statusLabel[st.status] || st.status));
-          return `
-            <div class="status-item" style="${ok ? "" : "opacity:0.72;"}">
-              <div class="s-top">
-                <span>${st.name || id}${fiatTag}${staleTag}</span>
-                <span><span class="dot ${dotClass}"></span> ${stateText}</span>
-              </div>
-              <div class="panel-sub">国家: ${bCountries} | 规格: ${bOffers}</div>
-              <div class="panel-sub">同步: ${fmtTime(st.updatedAt)}</div>
+      const assigned = new Set();
+      const renderRow = (id, st) => {
+        const excluded = isExcludedSiteBrand(id, selectedBrand);
+        const brandStat = st.byBrand?.[selectedBrand];
+        const bCountries = excluded ? 0 : (brandStat ? brandStat.countryCount : st.countryCount);
+        const bOffers = excluded ? 0 : (brandStat ? brandStat.offerCount : st.offerCount);
+        const ok = bOffers > 0;
+        const staleLabel = getStaleSnapshotLabel(id, st.updatedAt);
+        const tagCls = ok ? (st.status === "stale_cache" || staleLabel ? "tag-warn" : "tag-save") : (st.offerCount > 0 ? "tag-neutral" : "tag-danger");
+        const stateText = ok ? (statusLabel[st.status] || st.status) : (st.offerCount > 0 ? "本系列暂无" : (statusLabel[st.status] || st.status));
+        const fiatTag = st.paymentType === "fiat" ? `<span class="tag tag-fiat">法币</span>` : "";
+        const staleTag = ok && staleLabel ? `<span class="tag tag-warn">旧快照 ${staleLabel}</span>` : "";
+
+        return `
+          <div class="site-row ${ok ? "" : "dim"}">
+            <div>
+              <div class="site-row-name">${escapeHtml(st.name || id)}${fiatTag}${staleTag}</div>
+              <div class="site-row-sub">${bCountries} 国 / ${bOffers} 规格 / ${fmtTime(st.updatedAt)}</div>
             </div>
-          `;
-        })
-        .join("");
+            <div class="site-row-right">
+              <span class="tag ${tagCls}">${escapeHtml(stateText)}</span>
+            </div>
+          </div>
+        `;
+      };
+
+      const groupsHtml = PIPELINE_GROUPS.map((g) => {
+        const rows = [];
+        let activeCount = 0;
+        for (const id of g.siteIds) {
+          if (!sites[id]) continue;
+          assigned.add(id);
+          const st = sites[id];
+          const bOffers = isExcludedSiteBrand(id, selectedBrand) ? 0 : (st.byBrand?.[selectedBrand]?.offerCount ?? st.offerCount);
+          if (bOffers > 0) activeCount++;
+          rows.push(renderRow(id, st));
+        }
+        return `
+          <div class="pipeline-col">
+            <div class="pipeline-col-head">
+              <span>${g.title}</span>
+              <span class="surface-meta num">${activeCount}/${rows.length} 活跃</span>
+            </div>
+            ${rows.join("")}
+          </div>
+        `;
+      });
+
+      const leftovers = entries.filter(([id]) => !assigned.has(id));
+      if (leftovers.length) {
+        groupsHtml.push(`
+          <div class="pipeline-col">
+            <div class="pipeline-col-head"><span>其他来源</span><span class="surface-meta num">${leftovers.length}</span></div>
+            ${leftovers.map(([id, st]) => renderRow(id, st)).join("")}
+          </div>
+        `);
+      }
+
+      grid.innerHTML = groupsHtml.join("");
     }
 
     function importCustomOffers() {
@@ -1796,6 +2691,7 @@
         renderDenoms();
         renderOffers();
         renderSiteStatuses();
+        renderAlerts();
         alert(`成功导入 ${list.length} 条报价！`);
       } catch (e) {
         alert("JSON 格式解析失败: " + e.message);
@@ -1814,6 +2710,9 @@
       renderAlerts();
     }
 
+    /* =====================================================================
+       GitHub API 与补货提醒管理（API 接口与协议零改动）
+       ===================================================================== */
     const GH_OWNER = "0xGosickAlbert";
     const GH_REPO = "apple-card-monitor";
     const GH_WORKFLOW = "monitor.yml";
@@ -1922,7 +2821,7 @@
       if (siteSel && appData?.sites) {
         const cur = siteSel.value || "*";
         const opts = Object.entries(appData.sites).map(
-          ([id, st]) => `<option value="${id}">${st.name || id}</option>`
+          ([id, st]) => `<option value="${id}">${escapeHtml(st.name || id)}</option>`
         );
         siteSel.innerHTML = `<option value="*">全部网站（按站点追踪）</option>${opts.join("")}`;
         siteSel.value = cur;
@@ -1940,16 +2839,18 @@
 
     function updateQuickAlertBtn() {
       const btn = document.getElementById("btnQuickAlert");
-      if (btn && selectedCountry) {
+      const btnText = document.getElementById("btnQuickAlertText");
+      if (btn && btnText && selectedCountry) {
         const matched = alertRules.some(
           (r) => r.enabled && r.brand === selectedBrand && r.country === selectedCountry && r.faceValue === null
         );
         btn.classList.toggle("subscribed", matched);
         const cName = appData?.countries?.[selectedCountry]?.name || selectedCountry;
-        btn.textContent = matched ? `🔔 已订阅 ${cName} 补货` : `🔔 提醒 ${cName} 补货`;
+        btnText.textContent = matched ? `已订阅 ${cName}` : `提醒 ${cName}`;
       }
       const denomBtn = document.getElementById("btnQuickDenomAlert");
-      if (denomBtn && selectedCountry) {
+      const denomBtnText = document.getElementById("btnQuickDenomAlertText");
+      if (denomBtn && denomBtnText && selectedCountry) {
         const fv = parseAlertFaceValue(selectedFaceValue);
         const cur = selectedCurrency || appData?.countries?.[selectedCountry]?.currency || "";
         if (fv !== null) {
@@ -1962,9 +2863,9 @@
               Math.abs(r.faceValue - fv) < 1e-6
           );
           denomBtn.classList.toggle("subscribed", matchedFv);
-          denomBtn.textContent = matchedFv
-            ? `🔔 已订阅 ${fv}${cur ? " " + cur : ""} 补货`
-            : `🔔 提醒 ${fv}${cur ? " " + cur : ""} 补货`;
+          denomBtnText.textContent = matchedFv
+            ? `已订阅 ${fv}${cur ? " " + cur : ""}`
+            : `提醒 ${fv}${cur ? " " + cur : ""}`;
           denomBtn.style.display = "";
         } else {
           denomBtn.style.display = "none";
@@ -1986,18 +2887,18 @@
       if (inStockOffers.length > 0) {
         return {
           inStock: true,
-          html: `<span class="badge badge-save">✅ 当前有货（${inStockSites.size} 站 · ${inStockOffers.length} 规格）</span>`,
+          html: `<span class="tag tag-save num">当前有货 (${inStockSites.size}站 ${inStockOffers.length}规格)</span>`,
         };
       }
       if (totalSites.size > 0) {
         return {
           inStock: false,
-          html: `<span class="badge badge-out">⏳ 当前缺货（等待恢复即发邮件）</span>`,
+          html: `<span class="tag tag-danger">当前缺货（恢复即通知）</span>`,
         };
       }
       return {
         inStock: false,
-        html: `<span class="badge badge-out">⏳ 暂无供货（上架即发邮件）</span>`,
+        html: `<span class="tag tag-danger">暂无供货（上架即通知）</span>`,
       };
     }
 
@@ -2012,42 +2913,41 @@
       const enabledCount = alertRules.filter((r) => r.enabled).length;
       if (summaryEl) {
         summaryEl.textContent = alertRules.length
-          ? `共 ${alertRules.length} 条规则（启用 ${enabledCount} 条）· 上游缺货恢复时自动发邮件`
-          : "当上游缺货的网站恢复供货时自动发邮件";
+          ? `共 ${alertRules.length} 条规则（启用 ${enabledCount} 条）`
+          : "当上游缺货网站恢复供货时自动发邮件";
       }
       if (dirtyEl) {
-        dirtyEl.textContent = alertDirty ? "⚠️ 本地已修改，请点击「保存到云端」生效" : "已与云端同步";
-        dirtyEl.style.color = alertDirty ? "var(--amber)" : "var(--muted)";
+        dirtyEl.textContent = alertDirty ? "本地已修改，请点击「保存到云端」生效" : "已与云端同步";
+        dirtyEl.style.color = alertDirty ? "var(--signal-warn)" : "var(--ink-muted)";
       }
       if (saveBtn) {
         saveBtn.disabled = !alertDirty || isSavingAlerts;
       }
 
       if (!alertRules.length) {
-        listEl.innerHTML = `<div class="panel-sub" style="padding:8px 2px;">尚未添加补货提醒规则。可在上方选择「系列 + 国家 + 规格（可选）」或点击国家/面值区右上角「🔔 提醒」按钮快速添加。</div>`;
+        listEl.innerHTML = `<div class="surface-meta" style="padding:6px 2px;">尚未添加补货提醒规则，可在上方选择「系列 + 国家 + 规格（可选）」或点击左侧快捷提醒按钮添加。</div>`;
         return;
       }
 
       listEl.innerHTML = alertRules
         .map((r, idx) => {
-          const bMeta = BRAND_META.find((b) => b.id === r.brand) || { name: r.brand, icon: "🎁" };
-          const cMeta = appData?.countries?.[r.country] || { name: r.country, flag: "🏳️", currency: "" };
+          const bMeta = BRAND_META.find((b) => b.id === r.brand) || { name: r.brand };
+          const cMeta = appData?.countries?.[r.country] || { name: r.country, flag: "", currency: "" };
           const siteLabel =
-            r.siteId === "*" ? "全部网站（按站点追踪）" : (appData?.sites?.[r.siteId]?.name || r.siteId);
+            r.siteId === "*" ? "全部网站" : (appData?.sites?.[r.siteId]?.name || r.siteId);
           const fvLabel =
             r.faceValue !== null
-              ? `<span class="badge badge-range">指定规格 ${r.faceValue}${cMeta.currency ? " " + cMeta.currency : ""}</span>`
-              : `<span class="badge badge-flat">全部规格</span>`;
+              ? `<span class="tag tag-info num">指定规格 ${r.faceValue}${cMeta.currency ? " " + cMeta.currency : ""}</span>`
+              : `<span class="tag tag-neutral">全部规格</span>`;
           const status = getRuleLiveStatus(r);
           return `
             <div class="alert-item ${r.enabled ? "" : "disabled"}">
               <div class="alert-item-main">
-                <span>${bMeta.icon} ${bMeta.name}</span>
-                <span>·</span>
-                <span>${cMeta.flag || ""} ${cMeta.name} (${r.country})</span>
+                <span>${escapeHtml(bMeta.name)}</span>
+                <span>${cMeta.flag || ""} ${escapeHtml(cMeta.name)} <span class="num">(${r.country})</span></span>
                 ${fvLabel}
-                <span class="badge badge-flat">${siteLabel}</span>
-                ${r.enabled ? status.html : `<span class="badge badge-flat">已暂停</span>`}
+                <span class="tag tag-neutral">${escapeHtml(siteLabel)}</span>
+                ${r.enabled ? status.html : `<span class="tag tag-neutral">已暂停</span>`}
               </div>
               <div class="alert-item-actions">
                 <button type="button" class="btn-xs" onclick="toggleAlertRule(${idx})">${r.enabled ? "暂停" : "启用"}</button>
@@ -2189,10 +3089,9 @@
 
       isSavingAlerts = true;
       const btn = document.getElementById("btnSaveAlerts");
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = "⏳ 保存中...";
-      }
+      const btnText = document.getElementById("btnSaveAlertsText");
+      if (btn) btn.disabled = true;
+      if (btnText) btnText.textContent = "保存中...";
 
       const apiUrl = `https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/docs/data/alerts.json`;
       const headers = {
@@ -2241,9 +3140,7 @@
         alert("保存失败：" + err.message);
       } finally {
         isSavingAlerts = false;
-        if (btn) {
-          btn.textContent = "☁️ 保存到云端";
-        }
+        if (btnText) btnText.textContent = "保存到云端";
         renderAlerts();
       }
     }
@@ -2255,8 +3152,13 @@
     function updateMetaLine(extraTip = "") {
       if (!appData) return;
       const cny = appData.rateInfo?.rates?.CNY;
-      const base = `更新于 ${fmtTime(appData.generatedAt)} · 1 USD ≈ ¥${cny ? cny.toFixed(3) : "-"} (${appData.rateInfo?.source || "实时汇率"})`;
-      document.getElementById("metaLine").textContent = extraTip ? `${base} · ${extraTip}` : base;
+      const parts = [
+        `<span class="num">更新 ${fmtTime(appData.generatedAt)}</span>`,
+        `<span class="num">1 USD ≈ ¥${cny ? cny.toFixed(3) : "-"}</span>`,
+        `<span>${escapeHtml(appData.rateInfo?.source || "实时汇率")}</span>`,
+      ];
+      if (extraTip) parts.push(`<strong style="color:var(--signal-accent);">${escapeHtml(extraTip)}</strong>`);
+      document.getElementById("metaLine").innerHTML = parts.join("");
     }
 
     function updateTokenStatusTip() {
@@ -2267,7 +3169,7 @@
 
     function setGithubToken() {
       const cur = localStorage.getItem(GH_PAT_KEY) || "";
-      const tip = "请输入拥有 Actions (Read and write) 权限的 GitHub Fine-grained Token（仅存本地浏览器）：";
+      const tip = "请输入拥有 Actions & Contents (Read and write) 权限的 GitHub Fine-grained Token（仅存本地浏览器）：";
       const input = prompt(tip, cur);
       if (input === null) return;
       const token = input.trim();
@@ -2317,10 +3219,9 @@
       if (isRefreshing) return false;
       isRefreshing = true;
       const btn = document.getElementById("btnRefresh");
-      if (!silent && btn) {
-        btn.disabled = true;
-        btn.textContent = "🔄 刷新中...";
-      }
+      const btnText = document.getElementById("btnRefreshText");
+      if (!silent && btn) btn.disabled = true;
+      if (!silent && btnText) btnText.textContent = "刷新中...";
 
       try {
         const nextData = await fetchLatestData();
@@ -2350,15 +3251,13 @@
         return false;
       } finally {
         isRefreshing = false;
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = "🔄 刷新";
-        }
+        if (btn) btn.disabled = false;
+        if (btnText) btnText.textContent = "刷新";
       }
     }
 
     async function pollWorkflowCompletion(token, startedAt) {
-      const btn = document.getElementById("btnCollect");
+      const btnText = document.getElementById("btnCollectText");
       const runsUrl = `https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/actions/workflows/${GH_WORKFLOW}/runs?per_page=3`;
       const headers = {
         Authorization: `Bearer ${token}`,
@@ -2379,12 +3278,12 @@
           if (!run) continue;
 
           if (run.status === "queued" || run.status === "waiting") {
-            if (btn) btn.textContent = "⏳ 排队中...";
+            if (btnText) btnText.textContent = "排队中...";
           } else if (run.status === "in_progress") {
-            if (btn) btn.textContent = "⚡ 采集中...";
+            if (btnText) btnText.textContent = "采集中...";
           } else if (run.status === "completed") {
             if (run.conclusion === "success") {
-              if (btn) btn.textContent = "✅ 同步中...";
+              if (btnText) btnText.textContent = "同步中...";
               await new Promise((r) => setTimeout(r, 2000));
               await refreshData(false);
               updateMetaLine("云端重采完成");
@@ -2414,10 +3313,9 @@
 
       isCollecting = true;
       const btn = document.getElementById("btnCollect");
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = "⏳ 触发中...";
-      }
+      const btnText = document.getElementById("btnCollectText");
+      if (btn) btn.disabled = true;
+      if (btnText) btnText.textContent = "触发中...";
 
       const startedAt = Date.now();
       try {
@@ -2444,17 +3342,15 @@
 
         localStorage.setItem(GH_PAT_KEY, token);
         updateTokenStatusTip();
-        if (btn) btn.textContent = "⏳ 已触发...";
+        if (btnText) btnText.textContent = "已触发...";
         updateMetaLine("已触发云端全网重采（约 2~3 分钟）");
         await pollWorkflowCompletion(token, startedAt);
       } catch (err) {
         alert("云端重采失败：" + err.message);
       } finally {
         isCollecting = false;
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = "⚡ 云端重采";
-        }
+        if (btn) btn.disabled = false;
+        if (btnText) btnText.textContent = "云端重采";
       }
     }
 
@@ -2480,7 +3376,7 @@
         renderAlerts();
       } catch (err) {
         document.getElementById("metaLine").textContent = "数据加载失败";
-        document.getElementById("offerList").innerHTML = `<div class="panel empty">无法读取行情数据：${err.message}</div>`;
+        document.getElementById("offerList").innerHTML = `<div class="surface empty-box">无法读取行情数据：${escapeHtml(err.message)}</div>`;
       }
 
       setInterval(() => {
