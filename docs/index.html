@@ -1,131 +1,133 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-type="software">
+<html lang="zh-CN" data-type="software" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="page-type" content="software" />
   <meta name="site-kind" content="software" />
-  <title>GiftCard Desk — 全球礼品卡实时比价与汇率监控终端</title>
+  <title>GiftCard Desk — 全球礼品卡实时比价与汇率监控</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
-    /* Hallmark v2.0 + Taste + UI/UX Pro Max + Jakub + Diagram Design + Stitch Design System
-       Direction: Editorial Financial Terminal — warm paper ground, deep ink type, vermilion signal, emerald savings, zero-emoji SVG iconography */
+    /* Daylight Neon Desk — governed by DESIGN.md, gemini-frontend-design, modern-web-guidance & a11y-debugging */
 
     :root {
-      /* Fonts */
+      color-scheme: light;
+
+      /* Strictly 2 font families per gemini-frontend-design (tabular-nums for prices & metrics) */
+      --font-display: "Instrument Serif", Georgia, "Songti SC", serif;
       --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-      --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-      /* Palette: Editorial Warm Paper (Light Default) */
-      --bg-canvas: #f5f3ee;
+      /* Daylight Gallery Mist Palette */
+      --bg-canvas: #f6f7f9;
       --bg-surface: #ffffff;
-      --bg-subtle: #efece5;
-      --bg-hover: #e8e4da;
-      --bg-topbar: rgba(245, 243, 238, 0.88);
-      --bg-cockpit: #16181d;
-      --bg-cockpit-elevated: #20242c;
+      --bg-surface-glass: rgba(255, 255, 255, 0.78);
+      --bg-topbar: rgba(246, 247, 249, 0.76);
+      --bg-subtle: #f1f3f6;
+      --bg-hover: #e8ecf2;
 
-      --ink-primary: #14161b;
-      --ink-secondary: #484d59;
-      --ink-muted: #6c7280;
-      --ink-on-dark: #f7f6f2;
-      --ink-on-dark-muted: #9da4b3;
+      --ink-primary: #141517;
+      --ink-on-primary: #ffffff;
+      --ink-secondary: #4b5563;
+      --ink-muted: #646c79;
 
-      --border-hairline: #dfdcd3;
-      --border-strong: #c7c2b6;
-      --border-dark: #2c313c;
+      --border-hairline: rgba(20, 21, 23, 0.08);
+      --border-strong: rgba(20, 21, 23, 0.16);
+
+      /* Ambient Aurora Edge Glows (inspired by Gemini 4 Neon Design Kit video) */
+      --aurora-blue: rgba(59, 130, 246, 0.13);
+      --aurora-mint: rgba(16, 185, 129, 0.11);
+      --aurora-amber: rgba(251, 191, 36, 0.10);
+      --aurora-rose: rgba(244, 114, 182, 0.08);
 
       /* Semantic Signals */
-      --signal-accent: #c84b24;
-      --signal-accent-hover: #ad3d1b;
-      --signal-accent-soft: #fdf1ec;
-      --signal-accent-border: #f2c9ba;
+      --signal-accent: #2563eb;
+      --signal-accent-soft: #eff6ff;
+      --signal-accent-border: #bfdbfe;
 
-      --signal-save: #0f7655;
-      --signal-save-soft: #eaf6f1;
-      --signal-save-border: #b5e0cf;
+      --signal-price: #dc2626;
+      --signal-danger: #dc2626;
+      --signal-danger-soft: #fef2f2;
+      --signal-danger-border: #fecaca;
+
+      --signal-save: #059669;
+      --signal-save-soft: #ecfdf5;
+      --signal-save-border: #a7f3d0;
 
       --signal-warn: #b45309;
-      --signal-warn-soft: #fef5e7;
-      --signal-warn-border: #f6d5a3;
+      --signal-warn-soft: #fffbeb;
+      --signal-warn-border: #fde68a;
 
-      --signal-danger: #be1e2d;
-      --signal-danger-soft: #fceded;
-      --signal-danger-border: #f3c1c5;
+      --signal-fiat: #6d28d9;
+      --signal-fiat-soft: #f5f3ff;
+      --signal-fiat-border: #ddd6fe;
 
-      --signal-fiat: #5b3cc4;
-      --signal-fiat-soft: #f2eefc;
-      --signal-fiat-border: #d5c9f5;
-
-      --signal-info: #1d4ed8;
-      --signal-info-soft: #edf3fe;
-      --signal-info-border: #c3d6fb;
-
-      /* Concentric Radii (R_outer = R_inner + padding) */
-      --radius-lg: 12px;
-      --radius-md: 8px;
-      --radius-sm: 6px;
+      /* Shapes */
+      --radius-lg: 22px;
+      --radius-md: 14px;
+      --radius-sm: 10px;
       --radius-pill: 999px;
 
-      /* Elevation (layered subtle depth, borders carry structure) */
-      --shadow-surface: 0 1px 2px rgba(20, 22, 27, 0.04), 0 4px 12px rgba(20, 22, 27, 0.03);
-      --shadow-cockpit: 0 10px 30px rgba(20, 22, 27, 0.14), 0 2px 6px rgba(20, 22, 27, 0.08);
+      /* Diffused Gallery Shadows */
+      --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 28px -10px rgba(15, 23, 42, 0.07);
+      --shadow-dock: 0 2px 6px rgba(15, 23, 42, 0.04), 0 12px 32px -12px rgba(15, 23, 42, 0.10);
+      --shadow-pill: 0 2px 8px rgba(20, 21, 23, 0.16);
       --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--signal-accent);
 
-      /* Motion (Jakub exact values) */
-      --ease-out: cubic-bezier(0.2, 0, 0, 1);
+      /* Motion */
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
       --dur-fast: 150ms;
-      --dur-med: 240ms;
+      --dur-med: 220ms;
     }
 
     [data-theme="dark"] {
-      --bg-canvas: #101216;
-      --bg-surface: #171a20;
-      --bg-subtle: #1f232b;
-      --bg-hover: #272c36;
-      --bg-topbar: rgba(16, 18, 22, 0.88);
-      --bg-cockpit: #0b0d10;
-      --bg-cockpit-elevated: #171b22;
+      color-scheme: dark;
 
-      --ink-primary: #f2f0ea;
-      --ink-secondary: #b7bcc7;
-      --ink-muted: #848b99;
-      --ink-on-dark: #f6f4ef;
-      --ink-on-dark-muted: #939aa8;
+      --bg-canvas: #0e1015;
+      --bg-surface: #161922;
+      --bg-surface-glass: rgba(22, 25, 34, 0.78);
+      --bg-topbar: rgba(14, 16, 21, 0.8);
+      --bg-subtle: #1e222e;
+      --bg-hover: #272c3b;
 
-      --border-hairline: #262b34;
-      --border-strong: #39404e;
-      --border-dark: #252a33;
+      --ink-primary: #f8fafc;
+      --ink-on-primary: #0e1015;
+      --ink-secondary: #b6c0cf;
+      --ink-muted: #8b95a6;
 
-      --signal-accent: #e8663d;
-      --signal-accent-hover: #f27b55;
-      --signal-accent-soft: rgba(232, 102, 61, 0.14);
-      --signal-accent-border: rgba(232, 102, 61, 0.35);
+      --border-hairline: rgba(248, 250, 252, 0.09);
+      --border-strong: rgba(248, 250, 252, 0.18);
 
-      --signal-save: #34d399;
-      --signal-save-soft: rgba(52, 211, 153, 0.12);
-      --signal-save-border: rgba(52, 211, 153, 0.3);
+      --aurora-blue: rgba(59, 130, 246, 0.14);
+      --aurora-mint: rgba(16, 185, 129, 0.10);
+      --aurora-amber: rgba(251, 191, 36, 0.07);
+      --aurora-rose: rgba(168, 85, 247, 0.09);
 
-      --signal-warn: #fbbf24;
-      --signal-warn-soft: rgba(251, 191, 36, 0.13);
-      --signal-warn-border: rgba(251, 191, 36, 0.3);
+      --signal-accent: #60a5fa;
+      --signal-accent-soft: rgba(96, 165, 250, 0.14);
+      --signal-accent-border: rgba(96, 165, 250, 0.32);
 
+      --signal-price: #f87171;
       --signal-danger: #f87171;
-      --signal-danger-soft: rgba(248, 113, 113, 0.13);
+      --signal-danger-soft: rgba(248, 113, 113, 0.14);
       --signal-danger-border: rgba(248, 113, 113, 0.32);
 
+      --signal-save: #34d399;
+      --signal-save-soft: rgba(52, 211, 153, 0.13);
+      --signal-save-border: rgba(52, 211, 153, 0.30);
+
+      --signal-warn: #fbbf24;
+      --signal-warn-soft: rgba(251, 191, 36, 0.14);
+      --signal-warn-border: rgba(251, 191, 36, 0.30);
+
       --signal-fiat: #a78bfa;
-      --signal-fiat-soft: rgba(167, 139, 250, 0.13);
+      --signal-fiat-soft: rgba(167, 139, 250, 0.14);
       --signal-fiat-border: rgba(167, 139, 250, 0.32);
 
-      --signal-info: #60a5fa;
-      --signal-info-soft: rgba(96, 165, 250, 0.14);
-      --signal-info-border: rgba(96, 165, 250, 0.32);
-
-      --shadow-surface: 0 1px 2px rgba(0, 0, 0, 0.32);
-      --shadow-cockpit: 0 12px 32px rgba(0, 0, 0, 0.45);
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32), 0 12px 30px -10px rgba(0, 0, 0, 0.48);
+      --shadow-dock: 0 4px 16px rgba(0, 0, 0, 0.4);
+      --shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.35);
       --focus-ring: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--signal-accent);
     }
 
@@ -139,20 +141,37 @@
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
       font-size: 16px;
+      accent-color: var(--ink-primary);
     }
 
     body {
       margin: 0;
+      position: relative;
+      min-height: 100dvh;
       overflow-x: clip;
       font-family: var(--font-sans);
+      font-size: 0.875rem;
       background-color: var(--bg-canvas);
       color: var(--ink-primary);
       line-height: 1.5;
       padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
     }
 
+    /* 柔和弥散日光光晕画布（致敬参考视频环境柔光） */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background:
+        radial-gradient(620px 360px at 8% 0%, var(--aurora-blue), transparent 72%),
+        radial-gradient(560px 340px at 94% 4%, var(--aurora-amber), transparent 70%),
+        radial-gradient(600px 420px at 88% 96%, var(--aurora-mint), transparent 72%),
+        radial-gradient(520px 380px at 6% 92%, var(--aurora-rose), transparent 72%);
+    }
+
     .num {
-      font-family: var(--font-mono);
       font-variant-numeric: tabular-nums;
     }
 
@@ -188,29 +207,31 @@
     }
 
     button:active:not(:disabled) {
-      transform: scale(0.96);
+      transform: scale(0.97);
     }
 
     button:disabled {
-      opacity: 0.52;
+      opacity: 0.48;
       cursor: not-allowed;
     }
 
-    /* 顶部指挥栏 */
+    /* =====================================================================
+       顶部极净玻璃导航栏（单行紧凑、衬线主字标）
+       ===================================================================== */
     .topbar {
       position: sticky;
       top: 0;
       z-index: 40;
       background: var(--bg-topbar);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       border-bottom: 1px solid var(--border-hairline);
     }
 
     .topbar-inner {
       max-width: 1120px;
       margin: 0 auto;
-      padding: 12px max(20px, env(safe-area-inset-right, 0px)) 12px max(20px, env(safe-area-inset-left, 0px));
+      padding: 11px max(20px, env(safe-area-inset-right, 0px)) 11px max(20px, env(safe-area-inset-left, 0px));
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -220,16 +241,13 @@
     .brand-block {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 11px;
       min-width: 0;
     }
 
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: var(--radius-md);
-      background: var(--ink-primary);
-      color: var(--bg-surface);
+    .brand-spark {
+      width: 32px;
+      height: 32px;
       display: grid;
       place-items: center;
       flex-shrink: 0;
@@ -241,17 +259,25 @@
 
     .brand-title {
       margin: 0;
-      font-size: 1rem;
-      font-weight: 800;
+      font-family: var(--font-display);
+      font-size: 1.65rem;
+      font-weight: 400;
       letter-spacing: -0.02em;
-      line-height: 1.2;
+      line-height: 1;
       color: var(--ink-primary);
-      overflow-wrap: break-word;
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .brand-title .serif-italic {
+      font-style: italic;
+      color: var(--ink-secondary);
     }
 
     .brand-meta {
-      margin-top: 2px;
-      font-size: 0.75rem;
+      margin-top: 3px;
+      font-size: 0.8125rem;
       color: var(--ink-muted);
       display: flex;
       align-items: center;
@@ -267,56 +293,34 @@
       flex-wrap: wrap;
     }
 
-    .seg {
-      display: inline-flex;
-      background: var(--bg-subtle);
-      border: 1px solid var(--border-hairline);
-      border-radius: var(--radius-md);
-      padding: 2px;
-    }
-
-    .seg button {
-      border: 0;
-      background: transparent;
-      color: var(--ink-secondary);
-      padding: 5px 10px;
-      border-radius: var(--radius-sm);
-      font-size: 0.8125rem;
-      font-weight: 600;
-      transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
-    }
-
-    .seg button.active {
-      background: var(--bg-surface);
-      color: var(--ink-primary);
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-    }
-
+    /* 药丸按钮体系（参考视频纯黑主药丸 + 纯白浮雕副药丸） */
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      height: 34px;
-      padding: 0 12px;
-      border-radius: var(--radius-md);
+      height: 36px;
+      padding: 0 15px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border-hairline);
       background: var(--bg-surface);
       color: var(--ink-primary);
       font-size: 0.8125rem;
       font-weight: 600;
       white-space: nowrap;
-      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
     }
 
     .btn-primary {
-      background: var(--signal-accent);
-      border-color: var(--signal-accent);
-      color: #ffffff;
+      background: var(--ink-primary);
+      border-color: var(--ink-primary);
+      color: var(--ink-on-primary);
+      box-shadow: var(--shadow-pill);
     }
 
     .btn-icon-only {
-      width: 34px;
+      width: 36px;
       padding: 0;
     }
 
@@ -326,139 +330,117 @@
         border-color: var(--border-strong);
       }
       .btn-primary:hover:not(:disabled) {
-        background: var(--signal-accent-hover);
-        border-color: var(--signal-accent-hover);
+        background: var(--signal-accent);
+        border-color: var(--signal-accent);
         color: #ffffff;
       }
     }
 
-    /* 主容器 */
+    .seg {
+      display: inline-flex;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-pill);
+      padding: 3px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--ink-secondary);
+      padding: 5px 12px;
+      border-radius: var(--radius-pill);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+    }
+
+    .seg button.active {
+      background: var(--ink-primary);
+      color: var(--ink-on-primary);
+    }
+
+    /* =====================================================================
+       主容器 & 悬浮药丸品牌导航（致敬视频底栏 Pill Dock）
+       ===================================================================== */
     .shell {
       max-width: 1120px;
       margin: 0 auto;
-      padding: 18px max(20px, env(safe-area-inset-right, 0px)) 20px max(20px, env(safe-area-inset-left, 0px));
+      padding: 18px max(20px, env(safe-area-inset-right, 0px)) 24px max(20px, env(safe-area-inset-left, 0px));
     }
 
-    /* 品牌系列栏 */
-    .brand-rail {
+    .brand-dock {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-      margin-bottom: 18px;
+      gap: 6px;
+      padding: 6px;
+      margin-bottom: 16px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-surface-glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border-hairline);
+      box-shadow: var(--shadow-dock);
     }
 
     .brand-tab {
-      position: relative;
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 13px 16px;
-      border-radius: var(--radius-lg);
-      border: 1px solid var(--border-hairline);
-      background: var(--bg-surface);
-      color: var(--ink-primary);
+      justify-content: center;
+      gap: 9px;
+      min-height: 44px;
+      padding: 8px 14px;
+      border-radius: var(--radius-pill);
+      border: 0;
+      background: transparent;
+      color: var(--ink-secondary);
       text-align: left;
-      box-shadow: var(--shadow-surface);
-      transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
-    }
-
-    .brand-tab::after {
-      content: "";
-      position: absolute;
-      left: 16px;
-      right: 16px;
-      bottom: 0;
-      height: 2px;
-      border-radius: 2px;
-      background: var(--signal-accent);
-      opacity: 0;
-      transform: scaleX(0.4);
-      transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
+      transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
     }
 
     .brand-tab.active {
-      border-color: var(--ink-primary);
-      background: var(--bg-surface);
-    }
-
-    .brand-tab.active::after {
-      opacity: 1;
-      transform: scaleX(1);
+      background: var(--ink-primary);
+      color: var(--ink-on-primary);
+      box-shadow: var(--shadow-pill);
     }
 
     @media (hover: hover) {
       .brand-tab:hover:not(.active) {
-        border-color: var(--border-strong);
         background: var(--bg-subtle);
+        color: var(--ink-primary);
       }
     }
 
-    .brand-tab-left {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
-
-    .brand-tab-ico {
-      width: 32px;
-      height: 32px;
-      border-radius: var(--radius-md);
-      background: var(--bg-subtle);
-      color: var(--ink-primary);
-      display: grid;
-      place-items: center;
-      flex-shrink: 0;
-      transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-    }
-
-    .brand-tab.active .brand-tab-ico {
-      background: var(--ink-primary);
-      color: var(--bg-surface);
-    }
-
     .brand-tab-name {
-      font-size: 0.9375rem;
+      font-size: 0.875rem;
       font-weight: 700;
       letter-spacing: -0.01em;
-      line-height: 1.25;
+      white-space: nowrap;
     }
 
-    .brand-tab-stats {
-      font-size: 0.75rem;
-      color: var(--ink-muted);
-      margin-top: 2px;
+    .brand-tab-count {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      opacity: 0.72;
+      white-space: nowrap;
     }
 
-    /* 纵向主工作台（国家与地区 -> 面值规格 -> 定价驾驶舱与排行依次往下排列） */
-    .workbench {
+    /* =====================================================================
+       纵向平铺单栏工作台（国家 -> 面值 -> 定价驾驶舱 -> 排行榜）
+       ===================================================================== */
+    .stack {
       display: flex;
       flex-direction: column;
       gap: 16px;
     }
 
-    .sidebar-col {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      min-width: 0;
-    }
-
-    .main-col {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      min-width: 0;
-    }
-
-    /* 通用平面区块 */
     .surface {
       background: var(--bg-surface);
       border: 1px solid var(--border-hairline);
       border-radius: var(--radius-lg);
-      padding: 16px;
-      box-shadow: var(--shadow-surface);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-card);
       min-width: 0;
       max-width: 100%;
     }
@@ -467,46 +449,91 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
       margin-bottom: 12px;
     }
 
     .surface-title {
       margin: 0;
-      font-size: 0.9375rem;
+      font-size: 1rem;
       font-weight: 700;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.015em;
       color: var(--ink-primary);
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 8px;
     }
 
     .surface-meta {
-      font-size: 0.75rem;
+      font-size: 0.8125rem;
       color: var(--ink-muted);
     }
 
-    /* 国家搜索与网格 */
-    .search-wrap {
-      position: relative;
-      margin-bottom: 10px;
+    /* 参考视频同款：一体式组合胶囊搜索栏（左纯黑计数药丸 + 右内嵌搜索） */
+    .pill-search-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 5px 14px 5px 5px;
+      margin-bottom: 14px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
     }
 
-    .search-wrap .search-ico {
-      position: absolute;
-      left: 11px;
-      top: 50%;
-      transform: translateY(-50%);
+    .pill-search-bar:focus-within {
+      background: var(--bg-surface);
+      border-color: var(--signal-accent);
+      box-shadow: 0 0 0 3px var(--signal-accent-soft);
+    }
+
+    .pill-count-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 13px;
+      border-radius: var(--radius-pill);
+      background: var(--ink-primary);
+      color: var(--ink-on-primary);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .pill-search-input-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 0;
       color: var(--ink-muted);
-      pointer-events: none;
+    }
+
+    .pill-search-input {
+      width: 100%;
+      height: 32px;
+      border: 0;
+      background: transparent;
+      color: var(--ink-primary);
+      font-size: 0.875rem;
+      outline: none;
+    }
+
+    .pill-search-input:focus-visible {
+      box-shadow: none;
+    }
+
+    .pill-search-input::placeholder {
+      color: var(--ink-muted);
     }
 
     .field-input {
-      width: 100%;
       height: 38px;
-      padding: 0 12px;
-      border-radius: var(--radius-md);
+      padding: 0 14px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border-hairline);
       background: var(--bg-subtle);
       color: var(--ink-primary);
@@ -514,27 +541,25 @@
       transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
     }
 
-    .search-wrap .field-input {
-      padding-left: 34px;
-    }
-
     .field-input:focus {
       background: var(--bg-surface);
       border-color: var(--signal-accent);
     }
 
+    /* 国家网格（完整平铺无滚动） */
     .country-grid {
       display: flex;
       flex-wrap: wrap;
-      gap: 7px;
+      gap: 8px;
     }
 
     .chip {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 6px 9px;
-      border-radius: var(--radius-sm);
+      gap: 6px;
+      min-height: 34px;
+      padding: 5px 12px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border-hairline);
       background: var(--bg-surface);
       color: var(--ink-primary);
@@ -544,24 +569,20 @@
     }
 
     .chip .cnt {
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-      font-size: 0.6875rem;
+      font-size: 0.8125rem;
       color: var(--ink-muted);
     }
 
     .chip.active {
       background: var(--ink-primary);
       border-color: var(--ink-primary);
-      color: var(--bg-surface);
+      color: var(--ink-on-primary);
+      box-shadow: var(--shadow-pill);
     }
 
     .chip.active .cnt {
-      color: rgba(255, 255, 255, 0.72);
-    }
-
-    [data-theme="dark"] .chip.active .cnt {
-      color: rgba(16, 18, 22, 0.7);
+      color: inherit;
+      opacity: 0.72;
     }
 
     @media (hover: hover) {
@@ -571,18 +592,18 @@
       }
     }
 
-    /* 快捷提醒小按钮 */
+    /* 快捷提醒按钮 */
     .quick-bell {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      height: 28px;
-      padding: 0 9px;
-      border-radius: var(--radius-sm);
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border-hairline);
       background: var(--bg-subtle);
       color: var(--ink-secondary);
-      font-size: 0.75rem;
+      font-size: 0.8125rem;
       font-weight: 600;
       white-space: nowrap;
       transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
@@ -596,37 +617,37 @@
 
     @media (hover: hover) {
       .quick-bell:hover:not(.subscribed) {
-        border-color: var(--signal-accent-border);
         background: var(--signal-accent-soft);
+        border-color: var(--signal-accent-border);
         color: var(--signal-accent);
       }
     }
 
-    /* 面值档位 */
+    /* 面值规格网格（完整平铺无滚动） */
     .denom-grid {
       display: flex;
       flex-wrap: wrap;
-      gap: 7px;
+      gap: 8px;
       margin-bottom: 12px;
     }
 
     .denom-btn {
-      padding: 6px 11px;
-      border-radius: var(--radius-sm);
+      min-height: 34px;
+      padding: 5px 13px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border-hairline);
       background: var(--bg-surface);
       color: var(--ink-primary);
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
       font-size: 0.8125rem;
       font-weight: 600;
       transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
     }
 
     .denom-btn.active {
-      background: var(--signal-accent);
-      border-color: var(--signal-accent);
-      color: #ffffff;
+      background: var(--ink-primary);
+      border-color: var(--ink-primary);
+      color: var(--ink-on-primary);
+      box-shadow: var(--shadow-pill);
     }
 
     @media (hover: hover) {
@@ -644,25 +665,20 @@
     }
 
     .custom-denom-row .field-input {
-      width: 210px;
+      width: 200px;
       max-width: 100%;
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
     }
 
-    .range-tip {
-      font-size: 0.75rem;
-      color: var(--ink-muted);
-    }
-
-    /* 定价与利润驾驶舱（与其他卡片底色一致，紧凑布局） */
+    /* =====================================================================
+       紧凑纯白定价驾驶舱（与其他卡片底色一致、参考售价正红、净利率平铺一行）
+       ===================================================================== */
     .cockpit {
       background: var(--bg-surface);
       color: var(--ink-primary);
       border: 1px solid var(--border-hairline);
       border-radius: var(--radius-lg);
-      padding: 13px 16px;
-      box-shadow: var(--shadow-surface);
+      padding: 14px 20px;
+      box-shadow: var(--shadow-card);
     }
 
     .cockpit-top {
@@ -682,7 +698,7 @@
     .cockpit-subject {
       font-size: 1rem;
       font-weight: 700;
-      letter-spacing: -0.02em;
+      letter-spacing: -0.015em;
       color: var(--ink-primary);
       display: flex;
       align-items: center;
@@ -696,7 +712,7 @@
       align-items: center;
       gap: 12px;
       flex-wrap: wrap;
-      font-size: 0.78rem;
+      font-size: 0.8125rem;
       color: var(--ink-muted);
     }
 
@@ -719,18 +735,16 @@
     }
 
     .cockpit-price-label {
-      font-size: 0.75rem;
+      font-size: 0.8125rem;
       color: var(--ink-muted);
     }
 
     .cockpit-price-big {
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
       font-size: 1.75rem;
       font-weight: 800;
       letter-spacing: -0.03em;
       line-height: 1.05;
-      color: var(--signal-danger);
+      color: var(--signal-price);
     }
 
     .cockpit-margin-line {
@@ -740,7 +754,7 @@
       justify-content: flex-end;
       gap: 10px;
       flex-wrap: wrap;
-      font-size: 0.78rem;
+      font-size: 0.8125rem;
       font-weight: 600;
       color: var(--signal-save);
     }
@@ -750,7 +764,7 @@
     }
 
     .cockpit-margin-detail {
-      font-size: 0.75rem;
+      font-size: 0.8125rem;
       font-weight: 400;
       color: var(--ink-muted);
     }
@@ -762,11 +776,11 @@
       gap: 10px;
     }
 
+    /* 柔雾内槽（避免卡片里套重边框卡片） */
     .cockpit-control-box {
       background: var(--bg-subtle);
-      border: 1px solid var(--border-hairline);
       border-radius: var(--radius-md);
-      padding: 7px 12px;
+      padding: 8px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -774,39 +788,37 @@
     }
 
     .cockpit-ctrl-label {
-      font-size: 0.8125rem;
+      font-size: 0.875rem;
       font-weight: 600;
       color: var(--ink-primary);
-      line-height: 1.25;
+      line-height: 1.2;
     }
 
     .cockpit-ctrl-sub {
-      font-size: 0.72rem;
+      font-size: 0.8125rem;
       color: var(--ink-muted);
       margin-top: 1px;
     }
 
     .cockpit-input {
       width: 84px;
-      height: 32px;
-      padding: 0 8px;
-      border-radius: var(--radius-sm);
+      height: 34px;
+      padding: 0 10px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border-strong);
       background: var(--bg-surface);
       color: var(--ink-primary);
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
       font-size: 0.9375rem;
       font-weight: 700;
       text-align: center;
     }
 
     .cockpit-select {
-      min-width: 150px;
+      min-width: 155px;
       max-width: 58%;
-      height: 32px;
-      padding: 0 10px;
-      border-radius: var(--radius-sm);
+      height: 34px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border-strong);
       background: var(--bg-surface);
       color: var(--ink-primary);
@@ -830,9 +842,9 @@
       justify-content: space-between;
       gap: 10px;
       flex-wrap: wrap;
-      font-size: 0.72rem;
+      font-size: 0.8125rem;
       color: var(--ink-muted);
-      margin-top: 5px;
+      margin-top: 6px;
     }
 
     .legend-item {
@@ -844,11 +856,13 @@
     .legend-swatch {
       width: 9px;
       height: 9px;
-      border-radius: 2px;
+      border-radius: 3px;
       flex-shrink: 0;
     }
 
-    /* 报价排行榜 */
+    /* =====================================================================
+       全网比价排行榜（浮雕卡片 + 纯黑药丸购买按钮）
+       ===================================================================== */
     .offer-list {
       display: flex;
       flex-direction: column;
@@ -858,26 +872,26 @@
     .offer-row {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
-      gap: 14px;
+      gap: 16px;
       align-items: center;
-      padding: 14px 16px;
+      padding: 15px 20px;
       background: var(--bg-surface);
       border: 1px solid var(--border-hairline);
       border-radius: var(--radius-lg);
-      box-shadow: var(--shadow-surface);
-      transition: transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+      box-shadow: var(--shadow-card);
+      transition: transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
     }
 
     @media (hover: hover) {
       .offer-row:hover {
-        transform: translateY(-1px);
+        transform: translateY(-2px);
         border-color: var(--border-strong);
       }
     }
 
     .offer-row.best {
-      border-color: var(--signal-save);
-      background: linear-gradient(90deg, var(--signal-save-soft) 0%, var(--bg-surface) 22%);
+      border-color: var(--signal-save-border);
+      background: linear-gradient(95deg, var(--signal-save-soft) 0%, var(--bg-surface) 28%);
     }
 
     .offer-row.base-selected {
@@ -885,7 +899,7 @@
     }
 
     .offer-row.out {
-      opacity: 0.64;
+      opacity: 0.62;
     }
 
     .offer-left {
@@ -898,51 +912,48 @@
     .offer-head {
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 8px;
       flex-wrap: wrap;
     }
 
-    .rank-num {
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-      font-size: 0.75rem;
-      font-weight: 700;
-      min-width: 24px;
-      height: 22px;
-      padding: 0 6px;
-      border-radius: var(--radius-sm);
-      background: var(--bg-subtle);
-      color: var(--ink-secondary);
+    .rank-pill {
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      height: 24px;
+      padding: 0 9px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+      font-size: 0.8125rem;
+      font-weight: 700;
     }
 
-    .rank-num.best {
+    .rank-pill.best {
       background: var(--signal-save);
       color: #ffffff;
     }
 
     .site-title {
-      font-size: 0.9375rem;
+      font-size: 1rem;
       font-weight: 700;
       color: var(--ink-primary);
-      letter-spacing: -0.01em;
+      letter-spacing: -0.015em;
     }
 
     .offer-meta {
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 10px;
       flex-wrap: wrap;
-      font-size: 0.75rem;
+      font-size: 0.8125rem;
       color: var(--ink-muted);
     }
 
     .offer-right {
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 16px;
       flex-shrink: 0;
     }
 
@@ -951,21 +962,18 @@
     }
 
     .price-main {
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-      font-size: 1.25rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
+      font-size: 1.375rem;
+      font-weight: 800;
+      letter-spacing: -0.025em;
       color: var(--ink-primary);
-      line-height: 1.15;
+      line-height: 1.1;
     }
 
     .price-unit {
-      font-family: var(--font-sans);
-      font-size: 0.72rem;
+      font-size: 0.8125rem;
       font-weight: 600;
       color: var(--ink-muted);
-      margin-left: 3px;
+      margin-left: 4px;
     }
 
     .price-unit.fiat {
@@ -973,9 +981,7 @@
     }
 
     .price-sub {
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-      font-size: 0.75rem;
+      font-size: 0.8125rem;
       color: var(--ink-muted);
       margin-top: 2px;
     }
@@ -983,16 +989,17 @@
     .buy-btn {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      height: 36px;
-      padding: 0 13px;
-      border-radius: var(--radius-md);
+      gap: 6px;
+      height: 40px;
+      padding: 0 18px;
+      border-radius: var(--radius-pill);
       background: var(--ink-primary);
-      color: var(--bg-surface);
+      color: var(--ink-on-primary);
       text-decoration: none;
-      font-size: 0.8125rem;
+      font-size: 0.875rem;
       font-weight: 600;
       white-space: nowrap;
+      box-shadow: var(--shadow-pill);
       transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
     }
 
@@ -1004,13 +1011,13 @@
     }
 
     .btn-set-base {
-      height: 22px;
-      padding: 0 8px;
-      border-radius: var(--radius-sm);
+      height: 26px;
+      padding: 0 10px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border-hairline);
       background: var(--bg-surface);
       color: var(--ink-secondary);
-      font-size: 0.72rem;
+      font-size: 0.8125rem;
       font-weight: 600;
       transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
     }
@@ -1021,73 +1028,33 @@
       color: var(--signal-accent);
     }
 
-    /* 语义徽章 */
-    .tag {
+    /* 语义状态文字与紧凑语义单元格 */
+    .status-pill {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 2px 7px;
-      border-radius: var(--radius-sm);
-      font-size: 0.72rem;
+      padding: 2px 9px;
+      border-radius: var(--radius-pill);
+      font-size: 0.8125rem;
       font-weight: 600;
       line-height: 1.4;
       white-space: nowrap;
-      border: 1px solid transparent;
     }
 
-    .tag-neutral {
-      background: var(--bg-subtle);
-      color: var(--ink-secondary);
-      border-color: var(--border-hairline);
-    }
+    .st-neutral { background: var(--bg-subtle); color: var(--ink-secondary); }
+    .st-save { background: var(--signal-save-soft); color: var(--signal-save); }
+    .st-prem { background: var(--signal-danger-soft); color: var(--signal-danger); }
+    .st-warn { background: var(--signal-warn-soft); color: var(--signal-warn); }
+    .st-danger { background: var(--signal-danger-soft); color: var(--signal-danger); }
+    .st-fiat { background: var(--signal-fiat-soft); color: var(--signal-fiat); }
+    .st-info { background: var(--signal-accent-soft); color: var(--signal-accent); }
 
-    .tag-save {
-      background: var(--signal-save-soft);
-      color: var(--signal-save);
-      border-color: var(--signal-save-border);
-    }
-
-    .tag-prem {
-      background: var(--signal-accent-soft);
-      color: var(--signal-accent);
-      border-color: var(--signal-accent-border);
-    }
-
-    .tag-warn {
-      background: var(--signal-warn-soft);
-      color: var(--signal-warn);
-      border-color: var(--signal-warn-border);
-    }
-
-    .tag-danger {
-      background: var(--signal-danger-soft);
-      color: var(--signal-danger);
-      border-color: var(--signal-danger-border);
-    }
-
-    .tag-fiat {
-      background: var(--signal-fiat-soft);
-      color: var(--signal-fiat);
-      border-color: var(--signal-fiat-border);
-    }
-
-    .tag-info {
-      background: var(--signal-info-soft);
-      color: var(--signal-info);
-      border-color: var(--signal-info-border);
-    }
-
-    /* 底部运维区（补货提醒 + 15站架构矩阵） */
-    .ops-grid {
-      margin-top: 22px;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 16px;
-    }
-
+    /* =====================================================================
+       补货提醒与 15 站链路矩阵
+       ===================================================================== */
     .alert-form {
       display: grid;
-      grid-template-columns: 150px 140px 165px minmax(170px, 1fr) auto;
+      grid-template-columns: 155px 135px 160px minmax(170px, 1fr) auto;
       gap: 8px;
       margin-bottom: 12px;
     }
@@ -1095,8 +1062,8 @@
     .alert-form select,
     .alert-form input {
       height: 38px;
-      padding: 0 10px;
-      border-radius: var(--radius-md);
+      padding: 0 13px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border-hairline);
       background: var(--bg-subtle);
       color: var(--ink-primary);
@@ -1121,14 +1088,13 @@
       justify-content: space-between;
       gap: 10px;
       flex-wrap: wrap;
-      padding: 10px 13px;
+      padding: 10px 14px;
       border-radius: var(--radius-md);
-      border: 1px solid var(--border-hairline);
       background: var(--bg-subtle);
     }
 
     .alert-item.disabled {
-      opacity: 0.56;
+      opacity: 0.54;
     }
 
     .alert-item-main {
@@ -1136,7 +1102,7 @@
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
-      font-size: 0.8125rem;
+      font-size: 0.875rem;
       font-weight: 600;
     }
 
@@ -1147,25 +1113,24 @@
     }
 
     .btn-xs {
-      height: 28px;
-      padding: 0 9px;
-      border-radius: var(--radius-sm);
+      height: 30px;
+      padding: 0 11px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border-hairline);
       background: var(--bg-surface);
       color: var(--ink-primary);
-      font-size: 0.75rem;
+      font-size: 0.8125rem;
       font-weight: 600;
       transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
     }
 
     @media (hover: hover) {
       .btn-xs:hover {
-        border-color: var(--border-strong);
         background: var(--bg-hover);
       }
       .btn-xs.danger:hover {
-        border-color: var(--signal-danger-border);
         background: var(--signal-danger-soft);
+        border-color: var(--signal-danger-border);
         color: var(--signal-danger);
       }
     }
@@ -1181,7 +1146,6 @@
       border-top: 1px solid var(--border-hairline);
     }
 
-    /* 15 大站点通道架构矩阵 */
     .pipeline-groups {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1189,10 +1153,9 @@
     }
 
     .pipeline-col {
-      border: 1px solid var(--border-hairline);
       border-radius: var(--radius-md);
       background: var(--bg-subtle);
-      padding: 12px;
+      padding: 13px;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -1202,7 +1165,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 0.8125rem;
+      font-size: 0.875rem;
       font-weight: 700;
       color: var(--ink-primary);
       padding-bottom: 8px;
@@ -1214,18 +1177,17 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 8px 10px;
+      padding: 8px 11px;
       border-radius: var(--radius-sm);
       background: var(--bg-surface);
-      border: 1px solid var(--border-hairline);
     }
 
     .site-row.dim {
-      opacity: 0.62;
+      opacity: 0.6;
     }
 
     .site-row-name {
-      font-size: 0.8125rem;
+      font-size: 0.875rem;
       font-weight: 600;
       color: var(--ink-primary);
       display: flex;
@@ -1235,19 +1197,11 @@
     }
 
     .site-row-sub {
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-      font-size: 0.7rem;
+      font-size: 0.8125rem;
       color: var(--ink-muted);
       margin-top: 2px;
     }
 
-    .site-row-right {
-      text-align: right;
-      flex-shrink: 0;
-    }
-
-    /* 折叠高级工具 */
     .tools-stack {
       margin-top: 14px;
       display: grid;
@@ -1256,14 +1210,13 @@
     }
 
     details.tool-drawer {
-      border: 1px solid var(--border-hairline);
       border-radius: var(--radius-md);
       background: var(--bg-subtle);
-      padding: 11px 13px;
+      padding: 12px 14px;
     }
 
     details.tool-drawer summary {
-      font-size: 0.8125rem;
+      font-size: 0.875rem;
       font-weight: 600;
       color: var(--ink-primary);
       list-style: none;
@@ -1280,13 +1233,12 @@
       width: 100%;
       height: 104px;
       margin-top: 8px;
-      padding: 10px;
+      padding: 10px 12px;
       border-radius: var(--radius-sm);
       border: 1px solid var(--border-hairline);
       background: var(--bg-surface);
       color: var(--ink-primary);
-      font-family: var(--font-mono);
-      font-size: 0.75rem;
+      font-size: 0.8125rem;
     }
 
     .empty-box {
@@ -1296,11 +1248,10 @@
       font-size: 0.875rem;
     }
 
-    /* 首次载入克制交错进场 (Jakub 100ms stagger, 仅用于低频首屏载入) */
     @keyframes riseIn {
       from {
         opacity: 0;
-        transform: translateY(10px);
+        transform: translateY(8px);
       }
       to {
         opacity: 1;
@@ -1308,12 +1259,13 @@
       }
     }
 
-    .stagger-1 { animation: riseIn 280ms var(--ease-out) both; }
-    .stagger-2 { animation: riseIn 280ms var(--ease-out) 60ms both; }
-    .stagger-3 { animation: riseIn 280ms var(--ease-out) 120ms both; }
+    .stagger-1 { animation: riseIn 240ms var(--ease-out) both; }
+    .stagger-2 { animation: riseIn 240ms var(--ease-out) 60ms both; }
 
-    /* 响应式断点 */
-    @media (max-width: 1080px) {
+    /* =====================================================================
+       响应式适配（390px 手机端零溢出）
+       ===================================================================== */
+    @media (max-width: 1024px) {
       .pipeline-groups {
         grid-template-columns: minmax(0, 1fr);
       }
@@ -1334,50 +1286,36 @@
         gap: 6px;
       }
       .topbar-controls .btn {
-        height: 32px;
-        padding: 0 9px;
-        font-size: 0.75rem;
-      }
-      .topbar-controls .btn-icon-only {
-        width: 32px;
-        padding: 0;
-      }
-      .topbar-controls .seg button {
-        padding: 4px 8px;
-        font-size: 0.75rem;
-      }
-      .shell {
-        padding: 12px max(12px, env(safe-area-inset-right, 0px)) 16px max(12px, env(safe-area-inset-left, 0px));
-      }
-      .brand-rail {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-      }
-      .brand-tab {
-        padding: 10px;
-        min-width: 0;
-      }
-      .brand-tab-left {
-        gap: 8px;
-      }
-      .brand-tab-ico {
-        width: 26px;
-        height: 26px;
-      }
-      .brand-tab-name {
+        height: 34px;
+        padding: 0 11px;
         font-size: 0.8125rem;
       }
-      .brand-tab-stats {
-        font-size: 0.6875rem;
+      .topbar-controls .btn-icon-only {
+        width: 34px;
+        padding: 0;
       }
-      .surface {
-        padding: 12px;
+      .shell {
+        padding: 12px max(12px, env(safe-area-inset-right, 0px)) 18px max(12px, env(safe-area-inset-left, 0px));
+      }
+      .brand-dock {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        border-radius: var(--radius-lg);
+      }
+      .brand-tab {
+        padding: 8px 10px;
+        min-height: 40px;
+        gap: 6px;
+      }
+      .brand-tab-count {
+        display: none;
+      }
+      .surface,
+      .cockpit {
+        padding: 14px;
+        border-radius: 18px;
       }
       .surface-head {
         flex-wrap: wrap;
-      }
-      .cockpit {
-        padding: 12px;
       }
       .cockpit-ref-price {
         text-align: left;
@@ -1405,7 +1343,8 @@
       }
       .offer-row {
         grid-template-columns: minmax(0, 1fr);
-        padding: 12px;
+        padding: 14px;
+        border-radius: 18px;
       }
       .offer-right {
         justify-content: space-between;
@@ -1419,7 +1358,7 @@
       .tools-stack {
         grid-template-columns: minmax(0, 1fr);
       }
-      /* iOS Safari 输入框 >= 16px 防止自动放大 */
+      .pill-search-input,
       .field-input,
       .alert-form input,
       .alert-form select,
@@ -1442,16 +1381,21 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-block">
-        <div class="brand-mark" aria-hidden="true">
-          <svg class="svg-ico" viewBox="0 0 24 24" style="width:18px;height:18px;">
-            <rect x="3" y="5" width="18" height="14" rx="2.5"></rect>
-            <path d="M3 10h18"></path>
-            <path d="M7 15h4"></path>
+        <div class="brand-spark" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+            <defs>
+              <linearGradient id="neonSpark" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#3B82F6"/>
+                <stop offset="50%" stop-color="#10B981"/>
+                <stop offset="100%" stop-color="#F59E0B"/>
+              </linearGradient>
+            </defs>
+            <path d="M14 2C14.8 9.2 18.8 13.2 26 14C18.8 14.8 14.8 18.8 14 26C13.2 18.8 9.2 14.8 2 14C9.2 13.2 13.2 9.2 14 2Z" fill="url(#neonSpark)"/>
           </svg>
         </div>
         <div class="brand-text">
-          <h1 class="brand-title">GiftCard Desk</h1>
-          <div class="brand-meta" id="metaLine">正在同步全网实时行情与国际汇率</div>
+          <h1 class="brand-title">GiftCard <span class="serif-italic">Desk</span></h1>
+          <div class="brand-meta num" id="metaLine">正在同步全网实时行情与国际汇率</div>
         </div>
       </div>
 
@@ -1476,132 +1420,132 @@
   </header>
 
   <main class="shell">
-    <!-- 品牌系列导航 -->
-    <section class="brand-rail stagger-1" id="brandTabs" role="tablist" aria-label="礼品卡系列"></section>
+    <!-- 悬浮玻璃药丸品牌导航 -->
+    <nav class="brand-dock stagger-1" id="brandTabs" role="tablist" aria-label="礼品卡系列"></nav>
 
-    <!-- 双栏决策工作台 -->
-    <div class="workbench stagger-2">
-      <!-- 左侧选择器 -->
-      <aside class="sidebar-col" aria-label="国家与面值筛选">
-        <section class="surface">
-          <div class="surface-head">
-            <h2 class="surface-title">
-              <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"></path></svg>
-              国家与地区
-            </h2>
-            <button type="button" id="btnQuickAlert" class="quick-bell" onclick="quickSubscribeCurrent()">
-              <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-              <span id="btnQuickAlertText">提醒补货</span>
-            </button>
-          </div>
-          <div class="surface-meta" id="countrySummary" style="margin-bottom:8px;">-</div>
-          <div class="search-wrap">
-            <svg class="svg-ico search-ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+    <!-- 纵向依次排列：国家与地区 -> 面值规格 -> 定价驾驶舱 -> 排行榜 -> 运维区 -->
+    <div class="stack stagger-2">
+      <!-- 1. 国家与地区 -->
+      <section class="surface">
+        <div class="surface-head">
+          <h2 class="surface-title">
+            <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"></path></svg>
+            国家与地区
+          </h2>
+          <button type="button" id="btnQuickAlert" class="quick-bell" onclick="quickSubscribeCurrent()">
+            <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+            <span id="btnQuickAlertText">提醒补货</span>
+          </button>
+        </div>
+
+        <!-- 视频同款：组合胶囊搜索条 -->
+        <div class="pill-search-bar">
+          <span class="pill-count-badge num" id="countrySummary">加载中</span>
+          <div class="pill-search-input-wrap">
+            <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
             <input
               type="search"
               id="countrySearch"
-              class="field-input"
-              placeholder="搜索国家、代码或币种（如 TR / JPY）"
+              class="pill-search-input"
+              placeholder="搜索国家、代码或币种（如 TR / JPY / EUR）"
               aria-label="搜索国家或币种"
             />
           </div>
-          <div class="country-grid" id="countryGrid"></div>
-        </section>
+        </div>
 
-        <section class="surface">
-          <div class="surface-head">
-            <h2 class="surface-title">
-              <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16v10H4z"></path><path d="M8 7v10M16 7v10"></path></svg>
-              面值规格
-            </h2>
-            <button type="button" id="btnQuickDenomAlert" class="quick-bell" onclick="quickSubscribeCurrentDenom()">
-              <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-              <span id="btnQuickDenomAlertText">提醒该面值</span>
-            </button>
-          </div>
-          <div class="surface-meta" id="denomHint" style="margin-bottom:10px;">-</div>
-          <div class="denom-grid" id="denomRow"></div>
-          <div class="custom-denom-row">
-            <input type="number" id="customValInput" class="field-input" min="1" step="any" placeholder="自定义面值" aria-label="自定义面值" />
-            <button type="button" class="btn" onclick="applyCustomVal()">比价</button>
-            <span class="range-tip" id="customRangeTip"></span>
-          </div>
-        </section>
-      </aside>
+        <div class="country-grid" id="countryGrid"></div>
+      </section>
 
-      <!-- 右侧核心比价与定价视区 -->
-      <div class="main-col">
-        <!-- 实时定价与利润驾驶舱 -->
-        <section class="cockpit" id="cockpitSection">
-          <div class="cockpit-top">
-            <div class="cockpit-context" id="fxBanner">
-              <div class="cockpit-subject">正在计算国际真实汇率基准</div>
+      <!-- 2. 面值规格 -->
+      <section class="surface">
+        <div class="surface-head">
+          <h2 class="surface-title">
+            <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16v10H4z"></path><path d="M8 7v10M16 7v10"></path></svg>
+            面值规格
+            <span class="surface-meta num" id="denomHint" style="font-weight:500;">-</span>
+          </h2>
+          <button type="button" id="btnQuickDenomAlert" class="quick-bell" onclick="quickSubscribeCurrentDenom()">
+            <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+            <span id="btnQuickDenomAlertText">提醒该面值</span>
+          </button>
+        </div>
+
+        <div class="denom-grid" id="denomRow"></div>
+
+        <div class="custom-denom-row">
+          <input type="number" id="customValInput" class="field-input num" min="1" step="any" placeholder="自定义面值" aria-label="自定义面值" />
+          <button type="button" class="btn" onclick="applyCustomVal()">比价</button>
+          <span class="surface-meta" id="customRangeTip"></span>
+        </div>
+      </section>
+
+      <!-- 3. 实时定价与利润驾驶舱 -->
+      <section class="cockpit" id="cockpitSection">
+        <div class="cockpit-top">
+          <div class="cockpit-context" id="fxBanner">
+            <div class="cockpit-subject">正在计算国际真实汇率基准</div>
+          </div>
+          <div class="cockpit-ref-price" id="refPriceCol" style="display:none;">
+            <div class="cockpit-price-head">
+              <span class="cockpit-price-label">参考人民币售价</span>
+              <span class="cockpit-price-big num" id="refPriceValue">¥0.00</span>
             </div>
-            <div class="cockpit-ref-price" id="refPriceCol" style="display:none;">
-              <div class="cockpit-price-head">
-                <span class="cockpit-price-label">参考人民币售价</span>
-                <span class="cockpit-price-big" id="refPriceValue">¥0.00</span>
-              </div>
-              <div id="refPriceMarginWrap"></div>
-            </div>
+            <div id="refPriceMarginWrap"></div>
           </div>
+        </div>
 
-          <div id="refPriceBox" style="display:none;">
-            <div class="cockpit-controls">
-              <div class="cockpit-control-box" id="marginFactorBox">
-                <div>
-                  <div class="cockpit-ctrl-label">利润系数</div>
-                  <div class="cockpit-ctrl-sub" id="marginFactorCountry">全规格生效</div>
-                </div>
-                <input
-                  type="number"
-                  id="marginFactorInput"
-                  class="cockpit-input"
-                  step="0.01"
-                  min="0.01"
-                  placeholder="1.17"
-                  aria-label="当前国家利润系数"
-                  oninput="onMarginFactorInput(this.value)"
-                  onblur="onMarginFactorBlur(this)"
-                />
+        <div id="refPriceBox" style="display:none;">
+          <div class="cockpit-controls">
+            <div class="cockpit-control-box" id="marginFactorBox">
+              <div>
+                <div class="cockpit-ctrl-label">利润系数</div>
+                <div class="cockpit-ctrl-sub" id="marginFactorCountry">全规格生效</div>
               </div>
-
-              <div class="cockpit-control-box" id="baseSiteBox">
-                <div style="min-width:0;">
-                  <div class="cockpit-ctrl-label">基准网站</div>
-                  <div class="cockpit-ctrl-sub" id="baseSiteSub">默认最便宜网站</div>
-                </div>
-                <select
-                  id="baseSiteSelect"
-                  class="cockpit-select"
-                  aria-label="参考人民币报价基准网站"
-                  onchange="onBaseSiteChange(this.value)"
-                >
-                  <option value="auto">自动（最便宜）</option>
-                </select>
-              </div>
+              <input
+                type="number"
+                id="marginFactorInput"
+                class="cockpit-input num"
+                step="0.01"
+                min="0.01"
+                placeholder="1.17"
+                aria-label="当前国家利润系数"
+                oninput="onMarginFactorInput(this.value)"
+                onblur="onMarginFactorBlur(this)"
+              />
             </div>
 
-            <!-- 出版级 SVG 利润构成解剖条 -->
-            <div class="cockpit-breakdown" id="marginBreakdownWrap"></div>
+            <div class="cockpit-control-box" id="baseSiteBox">
+              <div style="min-width:0;">
+                <div class="cockpit-ctrl-label">基准网站</div>
+                <div class="cockpit-ctrl-sub" id="baseSiteSub">默认最便宜网站</div>
+              </div>
+              <select
+                id="baseSiteSelect"
+                class="cockpit-select"
+                aria-label="参考人民币报价基准网站"
+                onchange="onBaseSiteChange(this.value)"
+              >
+                <option value="auto">自动（最便宜）</option>
+              </select>
+            </div>
           </div>
-        </section>
 
-        <!-- 全网比价排行榜 -->
-        <section class="offer-list" id="offerList" aria-label="平台实时比价排行"></section>
-      </div>
-    </div>
+          <!-- 精瘦 SVG 成本/平台费/净利润构成条 -->
+          <div class="cockpit-breakdown" id="marginBreakdownWrap"></div>
+        </div>
+      </section>
 
-    <!-- 底部运维与提醒区 -->
-    <div class="ops-grid stagger-3">
-      <!-- 缺货恢复供货邮件提醒 -->
+      <!-- 4. 全网比价排行榜 -->
+      <section class="offer-list" id="offerList" aria-label="平台实时比价排行"></section>
+
+      <!-- 5. 缺货恢复供货邮件提醒 -->
       <section class="surface" id="alertPanel">
         <div class="surface-head">
           <h2 class="surface-title">
             <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
             缺货恢复供货邮件提醒
           </h2>
-          <span class="surface-meta" id="alertSummary">当上游缺货网站恢复供货时自动发邮件</span>
+          <span class="surface-meta num" id="alertSummary">当上游缺货网站恢复供货时自动发邮件</span>
         </div>
 
         <div class="alert-form">
@@ -1654,12 +1598,12 @@
         </div>
       </section>
 
-      <!-- 15 大监控平台数据链路覆盖矩阵 -->
+      <!-- 6. 15 大监控平台数据链路状态 -->
       <section class="surface">
         <div class="surface-head">
           <h2 class="surface-title" id="siteCountTitle">
             <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="6" rx="1.5"></rect><rect x="2" y="15" width="20" height="6" rx="1.5"></rect><path d="M6 6h.01M6 18h.01"></path></svg>
-            监控站点数据链路状态
+            监控站点数据链路
           </h2>
           <span class="surface-meta num" id="totalStats">-</span>
         </div>
@@ -1688,7 +1632,7 @@
               <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
             </summary>
             <p class="surface-meta" style="margin:8px 0;">
-              「云端重采」需 <strong>Actions: Read and write</strong>；网页端保存「补货提醒」需 <strong>Contents: Read and write</strong>。密钥仅存在当前浏览器 <code>localStorage</code>。
+              「云端重采」需 <strong>Actions: Read and write</strong>；网页端保存「补货提醒」需 <strong>Contents: Read and write</strong>。密钥仅保存在当前浏览器 <code>localStorage</code>。
             </p>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
               <button type="button" class="btn" onclick="setGithubToken()">设置 / 更换 Token</button>
@@ -1703,13 +1647,13 @@
 
   <script>
     /* =====================================================================
-       品牌与图标定义（纯矢量 SVG，零 Emoji 图标）
+       品牌与图标定义（纯矢量 SVG，零 Emoji UI 图标）
        ===================================================================== */
     const BRAND_SVG = {
-      apple: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24" style="width:17px;height:17px;"><path d="M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z"></path><path d="M10 2c1 .5 2 2 2 5"></path></svg>`,
-      playstation: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24" style="width:17px;height:17px;"><rect x="2" y="6" width="20" height="12" rx="4"></rect><path d="M6 12h4M8 10v4"></path><circle cx="15.5" cy="10.5" r="0.8" fill="currentColor"></circle><circle cx="17.5" cy="13.5" r="0.8" fill="currentColor"></circle></svg>`,
-      xbox: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24" style="width:17px;height:17px;"><circle cx="12" cy="12" r="9"></circle><path d="m7.5 7.5 9 9M16.5 7.5l-9 9"></path></svg>`,
-      steam: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24" style="width:17px;height:17px;"><circle cx="12" cy="12" r="9"></circle><circle cx="15" cy="9.5" r="2.2"></circle><circle cx="9.5" cy="15" r="1.8"></circle><path d="M13.2 11 11 13.5"></path></svg>`,
+      apple: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z"></path><path d="M10 2c1 .5 2 2 2 5"></path></svg>`,
+      playstation: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"></rect><path d="M6 12h4M8 10v4"></path><circle cx="15.5" cy="10.5" r="0.8" fill="currentColor"></circle><circle cx="17.5" cy="13.5" r="0.8" fill="currentColor"></circle></svg>`,
+      xbox: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="m7.5 7.5 9 9M16.5 7.5l-9 9"></path></svg>`,
+      steam: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><circle cx="15" cy="9.5" r="2.2"></circle><circle cx="9.5" cy="15" r="1.8"></circle><path d="M13.2 11 11 13.5"></path></svg>`,
     };
 
     const BRAND_META = [
@@ -1726,7 +1670,7 @@
     ];
 
     /* =====================================================================
-       明暗主题管理
+       明暗主题切换
        ===================================================================== */
     function applyTheme(theme) {
       document.documentElement.setAttribute("data-theme", theme);
@@ -1746,15 +1690,11 @@
 
     (function initTheme() {
       const saved = localStorage.getItem("monitor_theme");
-      if (saved === "dark" || saved === "light") {
-        applyTheme(saved);
-      } else {
-        applyTheme("light");
-      }
+      applyTheme(saved === "dark" ? "dark" : "light");
     })();
 
     /* =====================================================================
-       核心业务状态与计算逻辑（严格保持原公式与存储键零改动）
+       核心业务状态与计算逻辑（严格保持 API 与价格计算公式 100% 零改动）
        ===================================================================== */
     let appData = null;
     let displayCur = localStorage.getItem("apple_disp_cur") || "USD";
@@ -1848,13 +1788,9 @@
         const active = b.id === selectedBrand ? "active" : "";
         return `
           <button class="brand-tab ${active}" type="button" role="tab" aria-selected="${b.id === selectedBrand}" onclick="selectBrand('${b.id}')">
-            <div class="brand-tab-left">
-              <span class="brand-tab-ico">${BRAND_SVG[b.id] || ""}</span>
-              <div>
-                <div class="brand-tab-name">${b.name}</div>
-                <div class="brand-tab-stats num">${cCount} 国 / ${list.length} 报价</div>
-              </div>
-            </div>
+            ${BRAND_SVG[b.id] || ""}
+            <span class="brand-tab-name">${b.name}</span>
+            <span class="brand-tab-count num">${cCount}国</span>
           </button>
         `;
       }).join("");
@@ -1914,15 +1850,14 @@
         return `${cc} ${m.name || ""} ${m.en || ""} ${m.currency || ""}`.toLowerCase().includes(query);
       });
 
-      const curBrand = BRAND_META.find((b) => b.id === selectedBrand);
-      document.getElementById("countrySummary").textContent = `${curBrand?.name || ""} 共覆盖 ${allCodes.length} 个国家/地区`;
+      document.getElementById("countrySummary").textContent = `${allCodes.length} 国`;
       const grid = document.getElementById("countryGrid");
       grid.innerHTML = filtered
         .map((cc) => {
           const m = countryMap[cc] || { name: cc, flag: "", currency: "" };
           const sCount = sitesByCountry[cc]?.size || 0;
           const active = cc === selectedCountry ? "active" : "";
-          return `<button type="button" class="chip ${active}" onclick="selectCountry('${cc}')">${m.flag || ""} ${escapeHtml(m.name)} <span class="cnt">${cc} ${sCount}站</span></button>`;
+          return `<button type="button" class="chip ${active}" onclick="selectCountry('${cc}')">${m.flag || ""} ${escapeHtml(m.name)} <span class="cnt num">${cc} ${sCount}站</span></button>`;
         })
         .join("");
     }
@@ -2019,12 +1954,12 @@
         selectedFaceValue = ranked[0]?.v ?? sortedVals[0] ?? 10;
       }
 
-      document.getElementById("denomHint").textContent = `面值币种 ${selectedCurrency}`;
+      document.getElementById("denomHint").textContent = selectedCurrency;
       const row = document.getElementById("denomRow");
       row.innerHTML = sortedVals
         .map((v) => {
           const active = v === selectedFaceValue ? "active" : "";
-          return `<button type="button" class="denom-btn ${active}" onclick="selectDenom(${v})">${v} ${selectedCurrency}</button>`;
+          return `<button type="button" class="denom-btn num ${active}" onclick="selectDenom(${v})">${v} ${selectedCurrency}</button>`;
         })
         .join("");
 
@@ -2145,9 +2080,6 @@
       }
     }
 
-    /* =====================================================================
-       出版级原生 SVG 可视化 1：定价利润构成条（成本 / 1.6%平台费 / 净利润）
-       ===================================================================== */
     function renderMarginBreakdownSvg(costCny, platformFeeCny, netProfitCny, refPriceCny) {
       const el = document.getElementById("marginBreakdownWrap");
       if (!el) return;
@@ -2162,7 +2094,7 @@
       const isNeg = netProfitCny < 0;
 
       el.innerHTML = `
-        <svg viewBox="0 0 600 8" width="100%" height="8" preserveAspectRatio="none" role="img" aria-label="成本、平台费与净利润占比条" style="display:block;border-radius:4px;overflow:hidden;">
+        <svg viewBox="0 0 600 8" width="100%" height="8" preserveAspectRatio="none" role="img" aria-label="成本、平台费与净利润占比条" style="display:block;border-radius:999px;overflow:hidden;">
           <rect x="0" y="0" width="600" height="8" fill="var(--bg-subtle)"></rect>
           <rect x="0" y="0" width="${(costPct * 6).toFixed(2)}" height="8" fill="#94a3b8"></rect>
           <rect x="${(costPct * 6).toFixed(2)}" y="0" width="${(feePct * 6).toFixed(2)}" height="8" fill="#f59e0b"></rect>
@@ -2176,9 +2108,6 @@
       `;
     }
 
-    /* =====================================================================
-       渲染比价排行与驾驶舱（所有公式与老版完全一致）
-       ===================================================================== */
     function renderOffers() {
       const listEl = document.getElementById("offerList");
       const fxBanner = document.getElementById("fxBanner");
@@ -2223,7 +2152,6 @@
         </div>
       `;
 
-      // 筛选当前品牌+国家+币种中匹配该面值的报价（精确固定面值 或 涵盖该面值的区间卡）
       const candidates = getBrandOffers().filter((o) => {
         if (o.country !== selectedCountry || o.currency !== cur) return false;
         if (o.type === "fixed") return Math.abs(o.faceValue - fv) < 1e-6;
@@ -2252,7 +2180,6 @@
         return { ...o, calcPayUsd: payUsd, calcFxRatio: fxRatio, diffPctFromReal };
       });
 
-      // 有货优先，按支付价格由低到高排序
       computed.sort((a, b) => {
         if (a.inStock !== b.inStock) return a.inStock ? -1 : 1;
         return a.calcPayUsd - b.calcPayUsd;
@@ -2272,7 +2199,6 @@
       }
       const refOffer = matchedBaseOffer || bestOffer;
 
-      // 渲染全系列参考售价驾驶舱（公式严格不变）
       if (refPriceBox && refOffer) {
         const marginFactor = getCountryMargin(selectedCountry, selectedBrand);
         const refDisplayUsd = Number(refOffer.calcPayUsd.toFixed(2));
@@ -2327,8 +2253,8 @@
         if (refPriceMarginWrap) {
           refPriceMarginWrap.innerHTML = `
             <div class="cockpit-margin-line num ${realNetMarginPct < 0 ? "neg" : ""}">
-              真实净利率 ${realNetMarginPct.toFixed(2)}%（净利润 ¥${netProfitCny.toFixed(2)}）
-              <span class="cockpit-margin-detail">毛利率 ${grossMarginPct.toFixed(2)}% − 1.6% 平台费 ¥${platformFeeCny.toFixed(2)}</span>
+              <span>真实净利率 ${realNetMarginPct.toFixed(2)}%（净利润 ¥${netProfitCny.toFixed(2)}）</span>
+              <span class="cockpit-margin-detail">毛利率 ${grossMarginPct.toFixed(2)}% - 1.6% 平台费 ¥${platformFeeCny.toFixed(2)}</span>
             </div>
           `;
         }
@@ -2339,7 +2265,6 @@
         hideRefPriceBox();
       }
 
-      // 渲染排行榜列表
       listEl.innerHTML = computed
         .map((o, idx) => {
           const isBest = o === bestOffer && o.inStock;
@@ -2348,42 +2273,42 @@
 
           const ratioTag =
             o.diffPctFromReal <= 0
-              ? `<span class="tag tag-save num">汇率 ${o.calcFxRatio.toFixed(2)}% 省 ${Math.abs(o.diffPctFromReal).toFixed(2)}%</span>`
-              : `<span class="tag tag-prem num">汇率 ${o.calcFxRatio.toFixed(2)}% +${o.diffPctFromReal.toFixed(2)}%</span>`;
+              ? `<span class="status-pill st-save num">汇率 ${o.calcFxRatio.toFixed(2)}% 省 ${Math.abs(o.diffPctFromReal).toFixed(2)}%</span>`
+              : `<span class="status-pill st-prem num">汇率 ${o.calcFxRatio.toFixed(2)}% +${o.diffPctFromReal.toFixed(2)}%</span>`;
 
-          let changeTag = `<span class="tag tag-neutral">价格平稳</span>`;
+          let changeTag = `<span class="status-pill st-neutral">价格平稳</span>`;
           if (o.diffPct !== null && o.diffPct !== undefined && Math.abs(o.diffPct) >= 0.01) {
             if (o.diffPct < 0) {
-              changeTag = `<span class="tag tag-save num">降 ${Math.abs(o.diffPct).toFixed(2)}%</span>`;
+              changeTag = `<span class="status-pill st-save num">降 ${Math.abs(o.diffPct).toFixed(2)}%</span>`;
             } else {
-              changeTag = `<span class="tag tag-danger num">涨 +${o.diffPct.toFixed(2)}%</span>`;
+              changeTag = `<span class="status-pill st-danger num">涨 +${o.diffPct.toFixed(2)}%</span>`;
             }
           } else if (o.prevPayUsd === null) {
-            changeTag = `<span class="tag tag-neutral">首次基准</span>`;
+            changeTag = `<span class="status-pill st-neutral">首次基准</span>`;
           }
 
           const typeTag =
             o.type === "range"
-              ? `<span class="tag tag-info num">区间 ${o.minFaceValue}~${o.maxFaceValue}</span>`
-              : `<span class="tag tag-neutral">固定面值</span>`;
+              ? `<span class="status-pill st-info num">区间 ${o.minFaceValue}~${o.maxFaceValue}</span>`
+              : `<span class="status-pill st-neutral">固定面值</span>`;
 
           let stockTag = "";
           if (!o.inStock || o.stockCount === 0) {
-            stockTag = `<span class="tag tag-danger">暂缺货</span>`;
+            stockTag = `<span class="status-pill st-danger">暂缺货</span>`;
           } else if (typeof o.stockCount === "number" && o.stockCount > 0) {
-            const cls = o.stockCount <= 10 ? "tag-warn" : "tag-save";
+            const cls = o.stockCount <= 10 ? "st-warn" : "st-save";
             const label = o.stockCount <= 10 ? `低库存 ${o.stockCount} 张` : `库存 ${o.stockCount} 张`;
-            stockTag = `<span class="tag ${cls} num">${label}</span>`;
+            stockTag = `<span class="status-pill ${cls} num">${label}</span>`;
           }
 
           const rankHtml = isBest
-            ? `<span class="rank-num best">#1 最低</span>`
-            : `<span class="rank-num">#${idx + 1}</span>`;
+            ? `<span class="rank-pill best num">#1 最低</span>`
+            : `<span class="rank-pill num">#${idx + 1}</span>`;
           const isFiat = o.paymentType === "fiat";
-          const fiatTag = isFiat ? `<span class="tag tag-fiat">法币支付</span>` : "";
-          const feeTag = o.siteId === "driffle" ? `<span class="tag tag-warn">含估算结账费</span>` : "";
+          const fiatTag = isFiat ? `<span class="status-pill st-fiat">法币支付</span>` : "";
+          const feeTag = o.siteId === "driffle" ? `<span class="status-pill st-warn">含估算结账费</span>` : "";
           const staleLabel = getStaleSnapshotLabel(o.siteId, o.updatedAt);
-          const staleTag = staleLabel ? `<span class="tag tag-warn">旧快照 ${staleLabel}</span>` : "";
+          const staleTag = staleLabel ? `<span class="status-pill st-warn">旧快照 ${staleLabel}</span>` : "";
           const saveTip =
             saveVsSecond > 0.005
               ? `<span class="num" style="color:var(--signal-save);font-weight:600;">较第2名省 ${fmtMoney(saveVsSecond)}</span>`
@@ -2424,8 +2349,8 @@
               </div>
               <div class="offer-right">
                 <div class="price-col">
-                  <div class="price-main">${fmtMoney(o.calcPayUsd)}<span class="price-unit ${isFiat ? "fiat" : ""}">${unitLabel}</span></div>
-                  <div class="price-sub">${subPriceText}</div>
+                  <div class="price-main num">${fmtMoney(o.calcPayUsd)}<span class="price-unit ${isFiat ? "fiat" : ""}">${unitLabel}</span></div>
+                  <div class="price-sub num">${subPriceText}</div>
                 </div>
                 <a class="buy-btn" href="${escapeHtml(o.url)}" target="_blank" rel="noopener noreferrer">
                   去购买
@@ -2450,9 +2375,6 @@
         : `${Math.floor(ageMs / (3600 * 1000))}小时前`;
     }
 
-    /* =====================================================================
-       15 大监控站点按采集链路分组展示（Archify 拓扑分区思路）
-       ===================================================================== */
     function renderSiteStatuses() {
       const grid = document.getElementById("statusGrid");
       const sites = appData?.sites || {};
@@ -2488,19 +2410,19 @@
         const bOffers = excluded ? 0 : (brandStat ? brandStat.offerCount : st.offerCount);
         const ok = bOffers > 0;
         const staleLabel = getStaleSnapshotLabel(id, st.updatedAt);
-        const tagCls = ok ? (st.status === "stale_cache" || staleLabel ? "tag-warn" : "tag-save") : (st.offerCount > 0 ? "tag-neutral" : "tag-danger");
+        const pillCls = ok ? (st.status === "stale_cache" || staleLabel ? "st-warn" : "st-save") : (st.offerCount > 0 ? "st-neutral" : "st-danger");
         const stateText = ok ? (statusLabel[st.status] || st.status) : (st.offerCount > 0 ? "本系列暂无" : (statusLabel[st.status] || st.status));
-        const fiatTag = st.paymentType === "fiat" ? `<span class="tag tag-fiat">法币</span>` : "";
-        const staleTag = ok && staleLabel ? `<span class="tag tag-warn">旧快照 ${staleLabel}</span>` : "";
+        const fiatTag = st.paymentType === "fiat" ? `<span class="status-pill st-fiat">法币</span>` : "";
+        const staleTag = ok && staleLabel ? `<span class="status-pill st-warn">旧快照 ${staleLabel}</span>` : "";
 
         return `
           <div class="site-row ${ok ? "" : "dim"}">
             <div>
               <div class="site-row-name">${escapeHtml(st.name || id)}${fiatTag}${staleTag}</div>
-              <div class="site-row-sub">${bCountries} 国 / ${bOffers} 规格 / ${fmtTime(st.updatedAt)}</div>
+              <div class="site-row-sub num">${bCountries} 国 / ${bOffers} 规格 / ${fmtTime(st.updatedAt)}</div>
             </div>
-            <div class="site-row-right">
-              <span class="tag ${tagCls}">${escapeHtml(stateText)}</span>
+            <div>
+              <span class="status-pill ${pillCls}">${escapeHtml(stateText)}</span>
             </div>
           </div>
         `;
@@ -2762,18 +2684,18 @@
       if (inStockOffers.length > 0) {
         return {
           inStock: true,
-          html: `<span class="tag tag-save num">当前有货 (${inStockSites.size}站 ${inStockOffers.length}规格)</span>`,
+          html: `<span class="status-pill st-save num">当前有货 (${inStockSites.size}站 ${inStockOffers.length}规格)</span>`,
         };
       }
       if (totalSites.size > 0) {
         return {
           inStock: false,
-          html: `<span class="tag tag-danger">当前缺货（恢复即通知）</span>`,
+          html: `<span class="status-pill st-danger">当前缺货（恢复即通知）</span>`,
         };
       }
       return {
         inStock: false,
-        html: `<span class="tag tag-danger">暂无供货（上架即通知）</span>`,
+        html: `<span class="status-pill st-danger">暂无供货（上架即通知）</span>`,
       };
     }
 
@@ -2800,7 +2722,7 @@
       }
 
       if (!alertRules.length) {
-        listEl.innerHTML = `<div class="surface-meta" style="padding:6px 2px;">尚未添加补货提醒规则，可在上方选择「系列 + 国家 + 规格（可选）」或点击左侧快捷提醒按钮添加。</div>`;
+        listEl.innerHTML = `<div class="surface-meta" style="padding:6px 2px;">尚未添加补货提醒规则，可在上方选择「系列 + 国家 + 规格（可选）」或点击快捷提醒按钮添加。</div>`;
         return;
       }
 
@@ -2812,8 +2734,8 @@
             r.siteId === "*" ? "全部网站" : (appData?.sites?.[r.siteId]?.name || r.siteId);
           const fvLabel =
             r.faceValue !== null
-              ? `<span class="tag tag-info num">指定规格 ${r.faceValue}${cMeta.currency ? " " + cMeta.currency : ""}</span>`
-              : `<span class="tag tag-neutral">全部规格</span>`;
+              ? `<span class="status-pill st-info num">指定规格 ${r.faceValue}${cMeta.currency ? " " + cMeta.currency : ""}</span>`
+              : `<span class="status-pill st-neutral">全部规格</span>`;
           const status = getRuleLiveStatus(r);
           return `
             <div class="alert-item ${r.enabled ? "" : "disabled"}">
@@ -2821,8 +2743,8 @@
                 <span>${escapeHtml(bMeta.name)}</span>
                 <span>${cMeta.flag || ""} ${escapeHtml(cMeta.name)} <span class="num">(${r.country})</span></span>
                 ${fvLabel}
-                <span class="tag tag-neutral">${escapeHtml(siteLabel)}</span>
-                ${r.enabled ? status.html : `<span class="tag tag-neutral">已暂停</span>`}
+                <span class="status-pill st-neutral">${escapeHtml(siteLabel)}</span>
+                ${r.enabled ? status.html : `<span class="status-pill st-neutral">已暂停</span>`}
               </div>
               <div class="alert-item-actions">
                 <button type="button" class="btn-xs" onclick="toggleAlertRule(${idx})">${r.enabled ? "暂停" : "启用"}</button>
@@ -3028,8 +2950,8 @@
       if (!appData) return;
       const cny = appData.rateInfo?.rates?.CNY;
       const parts = [
-        `<span class="num">更新 ${fmtTime(appData.generatedAt)}</span>`,
-        `<span class="num">1 USD ≈ ¥${cny ? cny.toFixed(3) : "-"}</span>`,
+        `<span>更新 ${fmtTime(appData.generatedAt)}</span>`,
+        `<span>1 USD ≈ ¥${cny ? cny.toFixed(3) : "-"}</span>`,
         `<span>${escapeHtml(appData.rateInfo?.source || "实时汇率")}</span>`,
       ];
       if (extraTip) parts.push(`<strong style="color:var(--signal-accent);">${escapeHtml(extraTip)}</strong>`);
