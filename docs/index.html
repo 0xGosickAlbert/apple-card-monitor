@@ -655,24 +655,24 @@
       color: var(--ink-muted);
     }
 
-    /* 定价与利润驾驶舱 (Editorial Dark Anchor) */
+    /* 定价与利润驾驶舱（与其他卡片底色一致，紧凑布局） */
     .cockpit {
-      background: var(--bg-cockpit);
-      color: var(--ink-on-dark);
-      border: 1px solid var(--border-dark);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      border: 1px solid var(--border-hairline);
       border-radius: var(--radius-lg);
-      padding: 20px 22px;
-      box-shadow: var(--shadow-cockpit);
+      padding: 13px 16px;
+      box-shadow: var(--shadow-surface);
     }
 
     .cockpit-top {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 12px;
       flex-wrap: wrap;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border-dark);
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-hairline);
     }
 
     .cockpit-context {
@@ -680,28 +680,28 @@
     }
 
     .cockpit-subject {
-      font-size: 1.125rem;
+      font-size: 1rem;
       font-weight: 700;
       letter-spacing: -0.02em;
-      color: var(--ink-on-dark);
+      color: var(--ink-primary);
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       flex-wrap: wrap;
     }
 
     .cockpit-fx-row {
-      margin-top: 6px;
+      margin-top: 3px;
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
       flex-wrap: wrap;
-      font-size: 0.8125rem;
-      color: var(--ink-on-dark-muted);
+      font-size: 0.78rem;
+      color: var(--ink-muted);
     }
 
     .cockpit-fx-row strong {
-      color: var(--ink-on-dark);
+      color: var(--ink-primary);
       font-weight: 600;
     }
 
@@ -710,82 +710,93 @@
       flex-shrink: 0;
     }
 
+    .cockpit-price-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
     .cockpit-price-label {
       font-size: 0.75rem;
-      color: var(--ink-on-dark-muted);
-      margin-bottom: 2px;
+      color: var(--ink-muted);
     }
 
     .cockpit-price-big {
       font-family: var(--font-mono);
       font-variant-numeric: tabular-nums;
-      font-size: 2.125rem;
-      font-weight: 700;
+      font-size: 1.75rem;
+      font-weight: 800;
       letter-spacing: -0.03em;
       line-height: 1.05;
-      color: #ffffff;
+      color: var(--signal-danger);
     }
 
     .cockpit-margin-line {
-      margin-top: 6px;
-      font-size: 0.8125rem;
+      margin-top: 4px;
+      display: flex;
+      align-items: baseline;
+      justify-content: flex-end;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 0.78rem;
       font-weight: 600;
-      color: #5eead4;
+      color: var(--signal-save);
     }
 
     .cockpit-margin-line.neg {
-      color: #fca5a5;
+      color: var(--signal-danger);
     }
 
     .cockpit-margin-detail {
-      display: block;
-      margin-top: 2px;
-      font-size: 0.72rem;
+      font-size: 0.75rem;
       font-weight: 400;
-      color: var(--ink-on-dark-muted);
+      color: var(--ink-muted);
     }
 
     .cockpit-controls {
-      margin-top: 16px;
+      margin-top: 10px;
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
-      gap: 12px;
+      gap: 10px;
     }
 
     .cockpit-control-box {
-      background: var(--bg-cockpit-elevated);
-      border: 1px solid var(--border-dark);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
       border-radius: var(--radius-md);
-      padding: 11px 14px;
+      padding: 7px 12px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
     }
 
     .cockpit-ctrl-label {
       font-size: 0.8125rem;
       font-weight: 600;
-      color: var(--ink-on-dark);
+      color: var(--ink-primary);
+      line-height: 1.25;
     }
 
     .cockpit-ctrl-sub {
       font-size: 0.72rem;
-      color: var(--ink-on-dark-muted);
-      margin-top: 2px;
+      color: var(--ink-muted);
+      margin-top: 1px;
     }
 
     .cockpit-input {
-      width: 92px;
-      height: 36px;
-      padding: 0 10px;
+      width: 84px;
+      height: 32px;
+      padding: 0 8px;
       border-radius: var(--radius-sm);
-      border: 1px solid #3c4352;
-      background: #12151a;
-      color: #ffffff;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
       font-family: var(--font-mono);
       font-variant-numeric: tabular-nums;
-      font-size: 1rem;
+      font-size: 0.9375rem;
       font-weight: 700;
       text-align: center;
     }
@@ -793,12 +804,12 @@
     .cockpit-select {
       min-width: 150px;
       max-width: 58%;
-      height: 36px;
+      height: 32px;
       padding: 0 10px;
       border-radius: var(--radius-sm);
-      border: 1px solid #3c4352;
-      background: #12151a;
-      color: #ffffff;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
       font-size: 0.8125rem;
       font-weight: 600;
     }
@@ -808,9 +819,9 @@
     }
 
     .cockpit-breakdown {
-      margin-top: 14px;
-      padding-top: 12px;
-      border-top: 1px solid var(--border-dark);
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-hairline);
     }
 
     .breakdown-legend {
@@ -819,9 +830,9 @@
       justify-content: space-between;
       gap: 10px;
       flex-wrap: wrap;
-      font-size: 0.75rem;
-      color: var(--ink-on-dark-muted);
-      margin-top: 7px;
+      font-size: 0.72rem;
+      color: var(--ink-muted);
+      margin-top: 5px;
     }
 
     .legend-item {
@@ -1366,16 +1377,20 @@
         flex-wrap: wrap;
       }
       .cockpit {
-        padding: 15px;
+        padding: 12px;
       }
       .cockpit-ref-price {
         text-align: left;
         width: 100%;
-        padding-top: 10px;
-        border-top: 1px dashed var(--border-dark);
+        padding-top: 8px;
+        border-top: 1px dashed var(--border-hairline);
+      }
+      .cockpit-price-head,
+      .cockpit-margin-line {
+        justify-content: flex-start;
       }
       .cockpit-price-big {
-        font-size: 1.75rem;
+        font-size: 1.55rem;
       }
       .cockpit-controls {
         grid-template-columns: minmax(0, 1fr);
@@ -1523,8 +1538,10 @@
               <div class="cockpit-subject">正在计算国际真实汇率基准</div>
             </div>
             <div class="cockpit-ref-price" id="refPriceCol" style="display:none;">
-              <div class="cockpit-price-label">参考人民币售价</div>
-              <div class="cockpit-price-big" id="refPriceValue">¥0.00</div>
+              <div class="cockpit-price-head">
+                <span class="cockpit-price-label">参考人民币售价</span>
+                <span class="cockpit-price-big" id="refPriceValue">¥0.00</span>
+              </div>
               <div id="refPriceMarginWrap"></div>
             </div>
           </div>
@@ -2145,16 +2162,16 @@
       const isNeg = netProfitCny < 0;
 
       el.innerHTML = `
-        <svg viewBox="0 0 600 12" width="100%" height="12" preserveAspectRatio="none" role="img" aria-label="成本、平台费与净利润占比条" style="display:block;border-radius:4px;overflow:hidden;">
-          <rect x="0" y="0" width="600" height="12" fill="#272c36"></rect>
-          <rect x="0" y="0" width="${(costPct * 6).toFixed(2)}" height="12" fill="#64748b"></rect>
-          <rect x="${(costPct * 6).toFixed(2)}" y="0" width="${(feePct * 6).toFixed(2)}" height="12" fill="#f59e0b"></rect>
-          ${!isNeg ? `<rect x="${((costPct + feePct) * 6).toFixed(2)}" y="0" width="${(profitPct * 6).toFixed(2)}" height="12" fill="#10b981"></rect>` : ""}
+        <svg viewBox="0 0 600 8" width="100%" height="8" preserveAspectRatio="none" role="img" aria-label="成本、平台费与净利润占比条" style="display:block;border-radius:4px;overflow:hidden;">
+          <rect x="0" y="0" width="600" height="8" fill="var(--bg-subtle)"></rect>
+          <rect x="0" y="0" width="${(costPct * 6).toFixed(2)}" height="8" fill="#94a3b8"></rect>
+          <rect x="${(costPct * 6).toFixed(2)}" y="0" width="${(feePct * 6).toFixed(2)}" height="8" fill="#f59e0b"></rect>
+          ${!isNeg ? `<rect x="${((costPct + feePct) * 6).toFixed(2)}" y="0" width="${(profitPct * 6).toFixed(2)}" height="8" fill="#10b981"></rect>` : ""}
         </svg>
         <div class="breakdown-legend num">
-          <span class="legend-item"><span class="legend-swatch" style="background:#64748b;"></span>进货成本 ¥${costCny.toFixed(2)} (${((costCny / refPriceCny) * 100).toFixed(1)}%)</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#94a3b8;"></span>进货成本 ¥${costCny.toFixed(2)} (${((costCny / refPriceCny) * 100).toFixed(1)}%)</span>
           <span class="legend-item"><span class="legend-swatch" style="background:#f59e0b;"></span>平台费 1.6% ¥${platformFeeCny.toFixed(2)}</span>
-          <span class="legend-item"><span class="legend-swatch" style="background:${isNeg ? "#f87171" : "#10b981"};"></span>${isNeg ? "亏损" : "净利润"} ¥${netProfitCny.toFixed(2)} (${((netProfitCny / refPriceCny) * 100).toFixed(2)}%)</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:${isNeg ? "#ef4444" : "#10b981"};"></span>${isNeg ? "亏损" : "净利润"} ¥${netProfitCny.toFixed(2)} (${((netProfitCny / refPriceCny) * 100).toFixed(2)}%)</span>
         </div>
       `;
     }
