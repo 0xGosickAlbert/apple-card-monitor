@@ -20,18 +20,46 @@ async function readJsonSafe(filePath, fallback) {
   }
 }
 
+export function parseFaceValue(raw) {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+export function offerMatchesFaceValue(offer, faceValue) {
+  if (faceValue === null || faceValue === undefined) return true;
+  if (offer.type === "fixed") {
+    return Math.abs(Number(offer.faceValue) - faceValue) < 1e-6;
+  }
+  if (offer.type === "range") {
+    const inBounds = faceValue >= Number(offer.minFaceValue) && faceValue <= Number(offer.maxFaceValue);
+    if (!inBounds) return false;
+    const step = Number(offer.step) || 1;
+    if (step > 1) {
+      const steps = (faceValue - Number(offer.minFaceValue)) / step;
+      return Math.abs(steps - Math.round(steps)) < 1e-4;
+    }
+    return true;
+  }
+  return false;
+}
+
 export function normalizeRule(rule) {
   if (!rule || typeof rule !== "object") return null;
   const brand = String(rule.brand || "apple").trim().toLowerCase();
   const country = String(rule.country || "").trim().toUpperCase();
   const siteId = String(rule.siteId || "*").trim().toLowerCase() || "*";
+  const faceValue = parseFaceValue(rule.faceValue);
   if (!BRAND_MAP.has(brand) || !country) return null;
-  const id = `${brand}|${country}|${siteId}`;
+  const id = faceValue !== null
+    ? `${brand}|${country}|${siteId}|fv:${faceValue}`
+    : `${brand}|${country}|${siteId}`;
   return {
     id,
     brand,
     country,
     siteId,
+    faceValue,
     enabled: rule.enabled !== false,
     note: typeof rule.note === "string" ? rule.note.trim() : "",
     createdAt: rule.createdAt || null,
@@ -52,33 +80,48 @@ function formatBeijingTime(iso) {
   });
 }
 
-function summarizeOffers(offers, cnyRate) {
-  const sorted = [...offers].sort((a, b) => {
-    const pa = a.type === "range" ? a.minFaceValue * a.unitPayUsd : a.payUsd;
-    const pb = b.type === "range" ? b.minFaceValue * b.unitPayUsd : b.payUsd;
-    return pa - pb;
-  });
+function summarizeOffers(offers, cnyRate, targetFaceValue = null) {
+  const calcUsd = (o) => {
+    if (o.type === "range") {
+      const fv = targetFaceValue !== null ? targetFaceValue : o.minFaceValue;
+      return fv * o.unitPayUsd;
+    }
+    return o.payUsd;
+  };
+  const sorted = [...offers].sort((a, b) => calcUsd(a) - calcUsd(b));
   const best = sorted[0];
   const fixedVals = [...new Set(offers.filter((o) => o.type === "fixed").map((o) => o.faceValue))].sort((a, b) => a - b);
   const ranges = offers.filter((o) => o.type === "range");
   const currency = best?.currency || "";
 
   const faceParts = [];
-  if (fixedVals.length) {
-    const preview = fixedVals.length > 8 ? `${fixedVals.slice(0, 8).join(" / ")} 等 ${fixedVals.length} 档` : fixedVals.join(" / ");
-    faceParts.push(`${preview} ${currency}`);
-  }
-  if (ranges.length) {
-    const minV = Math.min(...ranges.map((r) => r.minFaceValue));
-    const maxV = Math.max(...ranges.map((r) => r.maxFaceValue));
-    faceParts.push(`自定义区间 ${minV}~${maxV} ${currency}`);
+  if (targetFaceValue !== null) {
+    faceParts.push(`指定规格 ${targetFaceValue} ${currency}`.trim());
+    if (ranges.length && !fixedVals.length) {
+      faceParts.push(`由自定义区间提供`);
+    }
+  } else {
+    if (fixedVals.length) {
+      const preview = fixedVals.length > 8 ? `${fixedVals.slice(0, 8).join(" / ")} 等 ${fixedVals.length} 档` : fixedVals.join(" / ");
+      faceParts.push(`${preview} ${currency}`);
+    }
+    if (ranges.length) {
+      const minV = Math.min(...ranges.map((r) => r.minFaceValue));
+      const maxV = Math.max(...ranges.map((r) => r.maxFaceValue));
+      faceParts.push(`自定义区间 ${minV}~${maxV} ${currency}`);
+    }
   }
 
   let bestPriceText = "-";
   if (best) {
-    const usd = best.type === "range" ? best.minFaceValue * best.unitPayUsd : best.payUsd;
+    const usd = calcUsd(best);
     const cny = cnyRate > 0 ? usd * cnyRate : null;
-    const faceLabel = best.type === "range" ? `${best.minFaceValue} ${best.currency} 起` : `${best.faceValue} ${best.currency}`;
+    const faceLabel =
+      targetFaceValue !== null
+        ? `${targetFaceValue} ${best.currency}`
+        : best.type === "range"
+          ? `${best.minFaceValue} ${best.currency} 起`
+          : `${best.faceValue} ${best.currency}`;
     bestPriceText = `${faceLabel}：$${usd.toFixed(2)}${cny ? `（≈ ¥${cny.toFixed(2)}）` : ""}`;
   }
 
@@ -89,6 +132,7 @@ function summarizeOffers(offers, cnyRate) {
 
   return {
     count: offers.length,
+    currency,
     faceSummary: faceParts.join("；") || "-",
     bestPriceText,
     bestFxText: bestFx ? `${bestFx.toFixed(2)}%` : "-",
@@ -319,10 +363,13 @@ export async function sendAlertEmail({ subject, text, html }) {
 
 function buildRestockEmail(events, generatedAt, cnyRate) {
   const first = events[0];
+  const firstFaceTag = first.faceValue !== null
+    ? ` · ${first.faceValue}${first.summary.currency ? " " + first.summary.currency : ""}`
+    : "";
   const subject =
     events.length === 1
-      ? `[补货提醒] ${first.brandName} · ${first.countryName} (${first.country}) · ${first.siteName} 已恢复供货`
-      : `[补货提醒] ${first.brandName} · ${first.countryName} 等 ${events.length} 项已恢复供货`;
+      ? `[补货提醒] ${first.brandName} · ${first.countryName} (${first.country})${firstFaceTag} · ${first.siteName} 已恢复供货`
+      : `[补货提醒] ${first.brandName} · ${first.countryName}${firstFaceTag} 等 ${events.length} 项已恢复供货`;
 
   const bjTime = formatBeijingTime(generatedAt);
 
@@ -331,8 +378,11 @@ function buildRestockEmail(events, generatedAt, cnyRate) {
     "",
   ];
   for (const e of events) {
+    const faceTag = e.faceValue !== null
+      ? ` | 规格：${e.faceValue}${e.summary.currency ? " " + e.summary.currency : ""}`
+      : "";
     textLines.push(
-      `• ${e.brandName} | ${e.countryFlag} ${e.countryName} (${e.country}) | 网站：${e.siteName}`,
+      `• ${e.brandName} | ${e.countryFlag} ${e.countryName} (${e.country})${faceTag} | 网站：${e.siteName}`,
       `  有货规格（${e.summary.count}条）：${e.summary.faceSummary}`,
       `  参考最低价：${e.summary.bestPriceText} | 真实汇率比：${e.summary.bestFxText}`,
       `  购买链接：${e.summary.url}`,
@@ -343,10 +393,14 @@ function buildRestockEmail(events, generatedAt, cnyRate) {
 
   const rowsHtml = events
     .map(
-      (e) => `
+      (e) => {
+        const faceBadge = e.faceValue !== null
+          ? `<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#eff6ff;color:#0071e3;font-size:12px;font-weight:600;">${escapeHtml(e.faceValue)}${e.summary.currency ? " " + escapeHtml(e.summary.currency) : ""}</span>`
+          : "";
+        return `
       <div style="border:1px solid #e5e7eb;border-radius:12px;padding:14px 16px;margin-bottom:12px;background:#ffffff;">
         <div style="font-size:15px;font-weight:700;color:#111827;margin-bottom:6px;">
-          ${escapeHtml(e.brandIcon)} ${escapeHtml(e.brandName)} · ${escapeHtml(e.countryFlag)} ${escapeHtml(e.countryName)} (${escapeHtml(e.country)})
+          ${escapeHtml(e.brandIcon)} ${escapeHtml(e.brandName)} · ${escapeHtml(e.countryFlag)} ${escapeHtml(e.countryName)} (${escapeHtml(e.country)})${faceBadge}
           <span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#ecfdf5;color:#059669;font-size:12px;font-weight:600;">${escapeHtml(e.siteName)} 已补货</span>
         </div>
         <div style="font-size:13px;color:#374151;line-height:1.7;">
@@ -357,7 +411,8 @@ function buildRestockEmail(events, generatedAt, cnyRate) {
         <div style="margin-top:10px;">
           <a href="${escapeHtml(e.summary.url)}" style="display:inline-block;background:#0071e3;color:#ffffff;text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">前往 ${escapeHtml(e.siteName)} 购买 ↗</a>
         </div>
-      </div>`
+      </div>`;
+      }
     )
     .join("");
 
@@ -414,7 +469,13 @@ export async function checkAndNotifyRestock(latestData) {
   for (const rule of rules) {
     const ruleKey = rule.id;
     const prevRule = prevRuleStates[ruleKey] || null;
-    const bcOffers = offers.filter((o) => (o.brand || "apple") === rule.brand && o.country === rule.country);
+    const fvSuffix = rule.faceValue !== null ? `|fv:${rule.faceValue}` : "";
+    const bcOffers = offers.filter(
+      (o) =>
+        (o.brand || "apple") === rule.brand &&
+        o.country === rule.country &&
+        offerMatchesFaceValue(o, rule.faceValue)
+    );
 
     // 收集该规则需要追踪的站点集合
     const targetSites = new Set();
@@ -422,18 +483,23 @@ export async function checkAndNotifyRestock(latestData) {
       targetSites.add(rule.siteId);
     } else {
       for (const o of bcOffers) targetSites.add(o.siteId);
-      // 保留历史上曾出现过、本次可能因上游缺货下架的站点
+      // 保留历史上曾出现过、本次可能因上游缺货下架的站点（按规格严格隔离）
       const prefix = `${rule.brand}|${rule.country}|`;
       for (const k of Object.keys(prevItems)) {
-        if (k.startsWith(prefix)) {
-          targetSites.add(k.slice(prefix.length));
+        if (!k.startsWith(prefix)) continue;
+        const rest = k.slice(prefix.length);
+        if (fvSuffix === "") {
+          if (!rest.includes("|")) targetSites.add(rest);
+        } else if (rest.endsWith(fvSuffix)) {
+          const sId = rest.slice(0, -fvSuffix.length);
+          if (sId && !sId.includes("|")) targetSites.add(sId);
         }
       }
     }
 
     let anyInStockNow = false;
     for (const siteId of targetSites) {
-      const itemKey = `${rule.brand}|${rule.country}|${siteId}`;
+      const itemKey = `${rule.brand}|${rule.country}|${siteId}${fvSuffix}`;
       const prev = prevItems[itemKey] || null;
       const siteInfo = sitesMeta[siteId];
       const isReliable = !siteInfo || RELIABLE_SITE_STATUSES.has(siteInfo.status);
@@ -450,13 +516,13 @@ export async function checkAndNotifyRestock(latestData) {
       }
 
       const wasOutOfStock = prev ? prev.inStock === false : false;
-      const wholeCountryWasOut = Boolean(prevRule?.initialized && prevRule.hadAnyStock === false);
+      const wholeTargetWasOut = Boolean(prevRule?.initialized && prevRule.hadAnyStock === false);
       const inCooldown =
         prev?.lastNotifiedAt && nowMs - new Date(prev.lastNotifiedAt).getTime() < cooldownMs;
 
       let notifiedAt = prev?.lastNotifiedAt || null;
 
-      if (curInStock && (wasOutOfStock || (!prev && wholeCountryWasOut)) && !inCooldown) {
+      if (curInStock && (wasOutOfStock || (!prev && wholeTargetWasOut)) && !inCooldown) {
         if (!seenEventKey.has(itemKey)) {
           seenEventKey.add(itemKey);
           const bMeta = BRAND_MAP.get(rule.brand) || { name: rule.brand, icon: "🎁" };
@@ -472,9 +538,10 @@ export async function checkAndNotifyRestock(latestData) {
             country: rule.country,
             countryName: cMeta.name || rule.country,
             countryFlag: cMeta.flag || "🏳️",
+            faceValue: rule.faceValue,
             siteId,
             siteName: siteInfo?.name || inStockOffers[0]?.siteName || siteId,
-            summary: summarizeOffers(inStockOffers, cnyRate),
+            summary: summarizeOffers(inStockOffers, cnyRate, rule.faceValue),
           });
         }
         notifiedAt = nowIso;

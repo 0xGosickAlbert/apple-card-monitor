@@ -948,7 +948,10 @@
     <section class="panel">
       <div class="panel-header">
         <span class="panel-title">2. 选择礼品卡面值规格</span>
-        <span class="panel-sub" id="denomHint">-</span>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+          <span class="panel-sub" id="denomHint">-</span>
+          <button type="button" id="btnQuickDenomAlert" class="alert-quick-btn" onclick="quickSubscribeCurrentDenom()">🔔 提醒当前面值补货</button>
+        </div>
       </div>
       <div class="denom-row" id="denomRow"></div>
       <div class="custom-denom">
@@ -1012,7 +1015,7 @@
         <span class="panel-sub" id="alertSummary">当上游缺货的网站恢复供货时自动发邮件</span>
       </div>
       <div class="alert-form">
-        <select id="alertBrandSelect" aria-label="提醒系列">
+        <select id="alertBrandSelect" aria-label="提醒系列" onchange="populateAlertFaceValues()">
           <option value="apple">🍎 Apple 系列</option>
           <option value="playstation">🎮 PlayStation 系列</option>
           <option value="xbox">❎ Xbox 系列</option>
@@ -1023,10 +1026,22 @@
           id="alertCountryInput"
           list="alertCountryDatalist"
           placeholder="国家代码，如 TR / US / JP"
-          style="width: 155px; text-transform: uppercase;"
+          style="width: 145px; text-transform: uppercase;"
           aria-label="提醒国家代码"
+          oninput="populateAlertFaceValues()"
         />
         <datalist id="alertCountryDatalist"></datalist>
+        <input
+          type="number"
+          id="alertFaceValueInput"
+          list="alertFaceValueDatalist"
+          min="0.01"
+          step="any"
+          placeholder="规格面值（留空=全部）"
+          style="width: 160px;"
+          aria-label="提醒指定规格面值"
+        />
+        <datalist id="alertFaceValueDatalist"></datalist>
         <select id="alertSiteSelect" aria-label="提醒网站范围">
           <option value="*">全部网站（按站点追踪）</option>
         </select>
@@ -1357,6 +1372,7 @@
       document.getElementById("customValInput").value = selectedFaceValue;
       renderDenoms();
       renderOffers();
+      updateQuickAlertBtn();
     }
 
     function applyCustomVal() {
@@ -1365,6 +1381,7 @@
       selectedFaceValue = val;
       renderDenoms();
       renderOffers();
+      updateQuickAlertBtn();
     }
 
     const DEFAULT_APPLE_MARGIN = 1.17;
@@ -1808,17 +1825,41 @@
     let alertDirty = false;
     let isSavingAlerts = false;
 
+    function parseAlertFaceValue(raw) {
+      if (raw === null || raw === undefined || raw === "") return null;
+      const num = Number(raw);
+      return Number.isFinite(num) && num > 0 ? num : null;
+    }
+
+    function offerMatchesAlertFaceValue(o, fv) {
+      if (fv === null || fv === undefined) return true;
+      if (o.type === "fixed") return Math.abs(Number(o.faceValue) - fv) < 1e-6;
+      if (o.type === "range") {
+        const inBounds = fv >= Number(o.minFaceValue) && fv <= Number(o.maxFaceValue);
+        if (!inBounds) return false;
+        const step = Number(o.step) || 1;
+        if (step > 1) {
+          const steps = (fv - Number(o.minFaceValue)) / step;
+          return Math.abs(steps - Math.round(steps)) < 1e-4;
+        }
+        return true;
+      }
+      return false;
+    }
+
     function normalizeAlertRule(rule) {
       if (!rule || typeof rule !== "object") return null;
       const brand = String(rule.brand || "apple").trim().toLowerCase();
       const country = String(rule.country || "").trim().toUpperCase();
       const siteId = String(rule.siteId || "*").trim().toLowerCase() || "*";
+      const faceValue = parseAlertFaceValue(rule.faceValue);
       if (!BRAND_META.some((b) => b.id === brand) || !/^[A-Z]{2,3}$/.test(country)) return null;
       return {
-        id: `${brand}|${country}|${siteId}`,
+        id: faceValue !== null ? `${brand}|${country}|${siteId}|fv:${faceValue}` : `${brand}|${country}|${siteId}`,
         brand,
         country,
         siteId,
+        faceValue,
         enabled: rule.enabled !== false,
         createdAt: rule.createdAt || new Date().toISOString(),
       };
@@ -1842,6 +1883,30 @@
       return [];
     }
 
+    function populateAlertFaceValues() {
+      const dl = document.getElementById("alertFaceValueDatalist");
+      if (!dl) return;
+      const brand = document.getElementById("alertBrandSelect")?.value || selectedBrand;
+      const cc = (document.getElementById("alertCountryInput")?.value || selectedCountry || "").trim().toUpperCase();
+      if (!cc) {
+        dl.innerHTML = "";
+        return;
+      }
+      const list = getAllOffers().filter((o) => (o.brand || "apple") === brand && o.country === cc);
+      const vals = new Set(list.filter((o) => o.type === "fixed").map((o) => o.faceValue));
+      const cur = list[0]?.currency || appData?.countries?.[cc]?.currency || "";
+      const std = [5, 10, 15, 20, 25, 30, 50, 100, 150, 200, 500, 1000, 3000, 5000, 10000];
+      for (const r of list.filter((o) => o.type === "range")) {
+        for (const v of std) {
+          if (v >= r.minFaceValue && v <= r.maxFaceValue) vals.add(v);
+        }
+      }
+      const sorted = [...vals].sort((a, b) => a - b);
+      dl.innerHTML = sorted
+        .map((v) => `<option value="${v}">${v}${cur ? " " + cur : ""}</option>`)
+        .join("");
+    }
+
     function populateAlertSelectors() {
       const dl = document.getElementById("alertCountryDatalist");
       if (dl && appData?.countries) {
@@ -1862,6 +1927,7 @@
         siteSel.innerHTML = `<option value="*">全部网站（按站点追踪）</option>${opts.join("")}`;
         siteSel.value = cur;
       }
+      populateAlertFaceValues();
     }
 
     function syncAlertFormWithSelection() {
@@ -1869,17 +1935,41 @@
       const cEl = document.getElementById("alertCountryInput");
       if (bEl && selectedBrand) bEl.value = selectedBrand;
       if (cEl && selectedCountry) cEl.value = selectedCountry;
+      populateAlertFaceValues();
     }
 
     function updateQuickAlertBtn() {
       const btn = document.getElementById("btnQuickAlert");
-      if (!btn || !selectedCountry) return;
-      const matched = alertRules.some(
-        (r) => r.enabled && r.brand === selectedBrand && r.country === selectedCountry
-      );
-      btn.classList.toggle("subscribed", matched);
-      const cName = appData?.countries?.[selectedCountry]?.name || selectedCountry;
-      btn.textContent = matched ? `🔔 已订阅 ${cName} 补货` : `🔔 提醒 ${cName} 补货`;
+      if (btn && selectedCountry) {
+        const matched = alertRules.some(
+          (r) => r.enabled && r.brand === selectedBrand && r.country === selectedCountry && r.faceValue === null
+        );
+        btn.classList.toggle("subscribed", matched);
+        const cName = appData?.countries?.[selectedCountry]?.name || selectedCountry;
+        btn.textContent = matched ? `🔔 已订阅 ${cName} 补货` : `🔔 提醒 ${cName} 补货`;
+      }
+      const denomBtn = document.getElementById("btnQuickDenomAlert");
+      if (denomBtn && selectedCountry) {
+        const fv = parseAlertFaceValue(selectedFaceValue);
+        const cur = selectedCurrency || appData?.countries?.[selectedCountry]?.currency || "";
+        if (fv !== null) {
+          const matchedFv = alertRules.some(
+            (r) =>
+              r.enabled &&
+              r.brand === selectedBrand &&
+              r.country === selectedCountry &&
+              r.faceValue !== null &&
+              Math.abs(r.faceValue - fv) < 1e-6
+          );
+          denomBtn.classList.toggle("subscribed", matchedFv);
+          denomBtn.textContent = matchedFv
+            ? `🔔 已订阅 ${fv}${cur ? " " + cur : ""} 补货`
+            : `🔔 提醒 ${fv}${cur ? " " + cur : ""} 补货`;
+          denomBtn.style.display = "";
+        } else {
+          denomBtn.style.display = "none";
+        }
+      }
     }
 
     function getRuleLiveStatus(rule) {
@@ -1887,7 +1977,8 @@
         (o) =>
           (o.brand || "apple") === rule.brand &&
           o.country === rule.country &&
-          (rule.siteId === "*" || o.siteId === rule.siteId)
+          (rule.siteId === "*" || o.siteId === rule.siteId) &&
+          offerMatchesAlertFaceValue(o, rule.faceValue)
       );
       const inStockOffers = offers.filter((o) => o.inStock);
       const inStockSites = new Set(inStockOffers.map((o) => o.siteId));
@@ -1933,16 +2024,20 @@
       }
 
       if (!alertRules.length) {
-        listEl.innerHTML = `<div class="panel-sub" style="padding:8px 2px;">尚未添加补货提醒规则。可在上方选择「系列 + 国家」或点击国家区右上角「🔔 提醒当前国家补货」快速添加。</div>`;
+        listEl.innerHTML = `<div class="panel-sub" style="padding:8px 2px;">尚未添加补货提醒规则。可在上方选择「系列 + 国家 + 规格（可选）」或点击国家/面值区右上角「🔔 提醒」按钮快速添加。</div>`;
         return;
       }
 
       listEl.innerHTML = alertRules
         .map((r, idx) => {
           const bMeta = BRAND_META.find((b) => b.id === r.brand) || { name: r.brand, icon: "🎁" };
-          const cMeta = appData?.countries?.[r.country] || { name: r.country, flag: "🏳️" };
+          const cMeta = appData?.countries?.[r.country] || { name: r.country, flag: "🏳️", currency: "" };
           const siteLabel =
             r.siteId === "*" ? "全部网站（按站点追踪）" : (appData?.sites?.[r.siteId]?.name || r.siteId);
+          const fvLabel =
+            r.faceValue !== null
+              ? `<span class="badge badge-range">指定规格 ${r.faceValue}${cMeta.currency ? " " + cMeta.currency : ""}</span>`
+              : `<span class="badge badge-flat">全部规格</span>`;
           const status = getRuleLiveStatus(r);
           return `
             <div class="alert-item ${r.enabled ? "" : "disabled"}">
@@ -1950,6 +2045,7 @@
                 <span>${bMeta.icon} ${bMeta.name}</span>
                 <span>·</span>
                 <span>${cMeta.flag || ""} ${cMeta.name} (${r.country})</span>
+                ${fvLabel}
                 <span class="badge badge-flat">${siteLabel}</span>
                 ${r.enabled ? status.html : `<span class="badge badge-flat">已暂停</span>`}
               </div>
@@ -1963,8 +2059,8 @@
         .join("");
     }
 
-    function addAlertRule(brand, country, siteId = "*") {
-      const normalized = normalizeAlertRule({ brand, country, siteId, enabled: true });
+    function addAlertRule(brand, country, siteId = "*", faceValue = null) {
+      const normalized = normalizeAlertRule({ brand, country, siteId, faceValue, enabled: true });
       if (!normalized) {
         alert("请输入有效的 2~3 位国家代码（例如 TR、US、JP）");
         return false;
@@ -1989,17 +2085,44 @@
     function addAlertRuleFromForm() {
       const brand = document.getElementById("alertBrandSelect")?.value || selectedBrand;
       const country = (document.getElementById("alertCountryInput")?.value || "").trim().toUpperCase();
+      const rawFv = (document.getElementById("alertFaceValueInput")?.value || "").trim();
+      const faceValue = rawFv === "" ? null : parseAlertFaceValue(rawFv);
+      if (rawFv !== "" && faceValue === null) {
+        alert("规格面值必须是大于 0 的数字（或留空表示监控全部规格）");
+        return;
+      }
       const siteId = document.getElementById("alertSiteSelect")?.value || "*";
-      addAlertRule(brand, country, siteId);
+      if (addAlertRule(brand, country, siteId, faceValue)) {
+        const fvEl = document.getElementById("alertFaceValueInput");
+        if (fvEl) fvEl.value = "";
+      }
     }
 
     function quickSubscribeCurrent() {
       if (!selectedCountry) return;
       const already = alertRules.some(
-        (r) => r.enabled && r.brand === selectedBrand && r.country === selectedCountry
+        (r) => r.enabled && r.brand === selectedBrand && r.country === selectedCountry && r.faceValue === null
       );
       if (!already) {
-        addAlertRule(selectedBrand, selectedCountry, "*");
+        addAlertRule(selectedBrand, selectedCountry, "*", null);
+      }
+      document.getElementById("alertPanel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    function quickSubscribeCurrentDenom() {
+      if (!selectedCountry) return;
+      const fv = parseAlertFaceValue(selectedFaceValue);
+      if (fv === null) return;
+      const already = alertRules.some(
+        (r) =>
+          r.enabled &&
+          r.brand === selectedBrand &&
+          r.country === selectedCountry &&
+          r.faceValue !== null &&
+          Math.abs(r.faceValue - fv) < 1e-6
+      );
+      if (!already) {
+        addAlertRule(selectedBrand, selectedCountry, "*", fv);
       }
       document.getElementById("alertPanel")?.scrollIntoView({ behavior: "smooth", block: "center" });
     }
@@ -2026,6 +2149,7 @@
             brand: r.brand,
             country: r.country,
             siteId: r.siteId,
+            faceValue: r.faceValue ?? null,
             enabled: r.enabled,
             createdAt: r.createdAt || new Date().toISOString(),
           })),
