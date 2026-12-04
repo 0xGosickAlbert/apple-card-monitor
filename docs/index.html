@@ -208,7 +208,7 @@
     }
 
     .topbar-inner {
-      max-width: 1320px;
+      max-width: 1120px;
       margin: 0 auto;
       padding: 12px max(20px, env(safe-area-inset-right, 0px)) 12px max(20px, env(safe-area-inset-left, 0px));
       display: flex;
@@ -334,7 +334,7 @@
 
     /* 主容器 */
     .shell {
-      max-width: 1320px;
+      max-width: 1120px;
       margin: 0 auto;
       padding: 18px max(20px, env(safe-area-inset-right, 0px)) 20px max(20px, env(safe-area-inset-left, 0px));
     }
@@ -431,20 +431,17 @@
       margin-top: 2px;
     }
 
-    /* 双栏主工作台 */
+    /* 纵向主工作台（国家与地区 -> 面值规格 -> 定价驾驶舱与排行依次往下排列） */
     .workbench {
-      display: grid;
-      grid-template-columns: 350px minmax(0, 1fr);
-      gap: 18px;
-      align-items: start;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
     }
 
     .sidebar-col {
       display: flex;
       flex-direction: column;
-      gap: 14px;
-      position: sticky;
-      top: 72px;
+      gap: 16px;
       min-width: 0;
     }
 
@@ -529,12 +526,7 @@
     .country-grid {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
-      max-height: 290px;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      padding: 2px 2px 8px;
-      position: relative;
+      gap: 7px;
     }
 
     .chip {
@@ -614,13 +606,8 @@
     .denom-grid {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 10px;
-      max-height: 210px;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      padding: 2px 2px 8px;
-      position: relative;
+      gap: 7px;
+      margin-bottom: 12px;
     }
 
     .denom-btn {
@@ -653,17 +640,17 @@
       display: flex;
       gap: 8px;
       align-items: center;
+      flex-wrap: wrap;
     }
 
     .custom-denom-row .field-input {
-      flex: 1;
-      min-width: 0;
+      width: 210px;
+      max-width: 100%;
       font-family: var(--font-mono);
       font-variant-numeric: tabular-nums;
     }
 
     .range-tip {
-      margin-top: 8px;
       font-size: 0.75rem;
       color: var(--ink-muted);
     }
@@ -848,26 +835,6 @@
       height: 9px;
       border-radius: 2px;
       flex-shrink: 0;
-    }
-
-    /* 出版级 SVG 报价偏离对比图 */
-    .viz-card {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-hairline);
-      border-radius: var(--radius-lg);
-      padding: 16px 18px;
-      box-shadow: var(--shadow-surface);
-    }
-
-    .viz-svg-wrap {
-      width: 100%;
-      overflow-x: auto;
-    }
-
-    .viz-svg {
-      display: block;
-      width: 100%;
-      height: auto;
     }
 
     /* 报价排行榜 */
@@ -1336,15 +1303,6 @@
 
     /* 响应式断点 */
     @media (max-width: 1080px) {
-      .workbench {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .sidebar-col {
-        position: static;
-      }
-      .country-grid {
-        max-height: 220px;
-      }
       .pipeline-groups {
         grid-template-columns: minmax(0, 1fr);
       }
@@ -1406,12 +1364,6 @@
       }
       .surface-head {
         flex-wrap: wrap;
-      }
-      .country-grid {
-        max-height: 190px;
-      }
-      .denom-grid {
-        max-height: 175px;
       }
       .cockpit {
         padding: 15px;
@@ -1557,8 +1509,8 @@
           <div class="custom-denom-row">
             <input type="number" id="customValInput" class="field-input" min="1" step="any" placeholder="自定义面值" aria-label="自定义面值" />
             <button type="button" class="btn" onclick="applyCustomVal()">比价</button>
+            <span class="range-tip" id="customRangeTip"></span>
           </div>
-          <div class="range-tip" id="customRangeTip"></div>
         </section>
       </aside>
 
@@ -1616,18 +1568,6 @@
             <!-- 出版级 SVG 利润构成解剖条 -->
             <div class="cockpit-breakdown" id="marginBreakdownWrap"></div>
           </div>
-        </section>
-
-        <!-- 出版级 SVG 全网报价偏离图 -->
-        <section class="viz-card" id="spreadVizCard" style="display:none;">
-          <div class="surface-head" style="margin-bottom:8px;">
-            <h2 class="surface-title">
-              <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18h18"></path><path d="M7 15h6M7 10h10M7 6h4"></path></svg>
-              全网汇率偏离分布
-            </h2>
-            <span class="surface-meta">基准虚线 = 100% 国际真实汇率</span>
-          </div>
-          <div class="viz-svg-wrap" id="spreadVizBody"></div>
         </section>
 
         <!-- 全网比价排行榜 -->
@@ -1968,11 +1908,6 @@
           return `<button type="button" class="chip ${active}" onclick="selectCountry('${cc}')">${m.flag || ""} ${escapeHtml(m.name)} <span class="cnt">${cc} ${sCount}站</span></button>`;
         })
         .join("");
-
-      const activeCountryBtn = grid.querySelector(".chip.active");
-      if (activeCountryBtn) {
-        grid.scrollTop = Math.max(0, activeCountryBtn.offsetTop - grid.clientHeight / 2 + activeCountryBtn.offsetHeight / 2);
-      }
     }
 
     function selectCountry(cc) {
@@ -2081,11 +2016,6 @@
         : "当前国家均为固定面值";
       document.getElementById("customRangeTip").textContent = rangeTip;
       document.getElementById("customValInput").value = selectedFaceValue ?? "";
-
-      const activeDenomBtn = row.querySelector(".denom-btn.active");
-      if (activeDenomBtn) {
-        row.scrollTop = Math.max(0, activeDenomBtn.offsetTop - row.clientHeight / 2 + activeDenomBtn.offsetHeight / 2);
-      }
     }
 
     function selectDenom(v) {
@@ -2230,73 +2160,6 @@
     }
 
     /* =====================================================================
-       出版级原生 SVG 可视化 2：全网报价与真实汇率偏离对比图
-       ===================================================================== */
-    function renderSpreadViz(computed, bestOffer, matchedBaseOffer) {
-      const card = document.getElementById("spreadVizCard");
-      const body = document.getElementById("spreadVizBody");
-      if (!card || !body) return;
-
-      const rows = computed.filter((x) => x.inStock).slice(0, 8);
-      if (rows.length < 2) {
-        card.style.display = "none";
-        return;
-      }
-
-      const ratios = rows.map((r) => r.calcFxRatio);
-      const minR = Math.min(92, Math.floor(Math.min(...ratios) - 3));
-      const maxR = Math.max(108, Math.ceil(Math.max(...ratios) + 4));
-      const span = Math.max(10, maxR - minR);
-
-      const width = 680;
-      const labelW = 118;
-      const valueW = 148;
-      const plotW = width - labelW - valueW;
-      const rowH = 30;
-      const topPad = 18;
-      const height = topPad + rows.length * rowH + 10;
-
-      const xOf = (ratio) => labelW + ((ratio - minR) / span) * plotW;
-      const baseLineX = xOf(100);
-
-      const barsSvg = rows
-        .map((o, i) => {
-          const y = topPad + i * rowH;
-          const xVal = xOf(o.calcFxRatio);
-          const xStart = Math.min(baseLineX, xVal);
-          const barW = Math.max(3, Math.abs(xVal - baseLineX));
-          const isBest = o === bestOffer;
-          const isBase = matchedBaseOffer && o === matchedBaseOffer;
-          const isSave = o.diffPctFromReal <= 0;
-          const fill = isSave ? "var(--signal-save)" : (isBase ? "var(--signal-accent)" : "var(--border-strong)");
-          const labelFill = isBest || isBase ? "var(--ink-primary)" : "var(--ink-secondary)";
-          const diffStr = isSave
-            ? `-${Math.abs(o.diffPctFromReal).toFixed(2)}%`
-            : `+${o.diffPctFromReal.toFixed(2)}%`;
-
-          return `
-            <g>
-              <line x1="${labelW}" y1="${y + 13}" x2="${labelW + plotW}" y2="${y + 13}" stroke="var(--border-hairline)" stroke-width="1"></line>
-              <text x="${labelW - 10}" y="${y + 17}" text-anchor="end" font-size="12" font-weight="${isBest || isBase ? "700" : "500"}" fill="${labelFill}" font-family="var(--font-sans)">${escapeHtml(o.siteName)}</text>
-              <rect x="${xStart.toFixed(1)}" y="${y + 6}" width="${barW.toFixed(1)}" height="14" rx="3" fill="${fill}" opacity="${isBest || isBase ? "0.95" : "0.78"}"></rect>
-              <circle cx="${xVal.toFixed(1)}" cy="${y + 13}" r="3.5" fill="${fill}"></circle>
-              <text x="${labelW + plotW + 10}" y="${y + 17}" font-size="11.5" font-weight="600" fill="${isSave ? "var(--signal-save)" : "var(--ink-primary)"}" font-family="var(--font-mono)">${fmtMoney(o.calcPayUsd)} (${diffStr})</text>
-            </g>
-          `;
-        })
-        .join("");
-
-      body.innerHTML = `
-        <svg class="viz-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="全网平台报价与真实汇率偏离图">
-          <text x="${baseLineX.toFixed(1)}" y="11" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink-muted)" font-family="var(--font-mono)">100% 实时汇率</text>
-          ${barsSvg}
-          <line x1="${baseLineX.toFixed(1)}" y1="15" x2="${baseLineX.toFixed(1)}" y2="${height - 4}" stroke="var(--ink-primary)" stroke-width="1.25" stroke-dasharray="3 3" opacity="0.55"></line>
-        </svg>
-      `;
-      card.style.display = "block";
-    }
-
-    /* =====================================================================
        渲染比价排行与驾驶舱（所有公式与老版完全一致）
        ===================================================================== */
     function renderOffers() {
@@ -2306,14 +2169,12 @@
       const refPriceCol = document.getElementById("refPriceCol");
       const refPriceValueEl = document.getElementById("refPriceValue");
       const refPriceMarginWrap = document.getElementById("refPriceMarginWrap");
-      const spreadVizCard = document.getElementById("spreadVizCard");
 
       const hideRefPriceBox = () => {
         if (refPriceBox) refPriceBox.style.display = "none";
         if (refPriceCol) refPriceCol.style.display = "none";
         if (refPriceValueEl) refPriceValueEl.textContent = "";
         if (refPriceMarginWrap) refPriceMarginWrap.innerHTML = "";
-        if (spreadVizCard) spreadVizCard.style.display = "none";
       };
 
       const fv = Number(selectedFaceValue);
@@ -2460,9 +2321,6 @@
       } else {
         hideRefPriceBox();
       }
-
-      // 渲染 SVG 报价偏离对比图
-      renderSpreadViz(computed, bestOffer, matchedBaseOffer);
 
       // 渲染排行榜列表
       listEl.innerHTML = computed
