@@ -8,7 +8,14 @@ on:
       - main
     paths-ignore:
       - "docs/data/latest.json"
+      - "docs/data/alert-state.json"
   workflow_dispatch:
+    inputs:
+      send_test_email:
+        description: "仅发送一封测试邮件（验证发信通道）"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -31,16 +38,37 @@ jobs:
         with:
           node-version: "22"
 
+      - name: 发送补货提醒测试邮件
+        if: ${{ inputs.send_test_email == true }}
+        env:
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: npm run test:alert
+
       - name: 执行全网 Apple 礼品卡价格与汇率采集
+        if: ${{ inputs.send_test_email != true }}
         env:
           BITREFILL_API_KEY: ${{ secrets.BITREFILL_API_KEY }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
         run: npm run collect
 
       - name: 保存最新历史快照到仓库
+        if: ${{ inputs.send_test_email != true }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/data/latest.json
+          git add docs/data/latest.json docs/data/alert-state.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: 更新 Apple 礼品卡价格监控快照"
             for i in 1 2 3; do
@@ -55,10 +83,12 @@ jobs:
           fi
 
       - name: 上传 Pages 构建产物
+        if: ${{ inputs.send_test_email != true }}
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs
 
       - name: 部署到 GitHub Pages
+        if: ${{ inputs.send_test_email != true }}
         id: deployment
         uses: actions/deploy-pages@v4

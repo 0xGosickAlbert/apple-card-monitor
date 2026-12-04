@@ -8,6 +8,8 @@
     "collect": "node scripts/collect.mjs",
     "sync:browser": "node scripts/sync-browser.mjs",
     "collect:all": "node scripts/sync-browser.mjs",
+    "check:alert": "node scripts/alerts.mjs",
+    "test:alert": "node scripts/alerts.mjs --test",
     "start": "node scripts/serve.mjs"
   }
 }

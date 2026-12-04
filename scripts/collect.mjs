@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BRAND_SERIES, COUNTRY_META, DATA_DIR, isExcludedCountry, loadEnv, roundNum } from "./utils.mjs";
 import { fetchExchangeRates } from "./rates.mjs";
+import { checkAndNotifyRestock } from "./alerts.mjs";
 import { collectTamana } from "./providers/tamana.mjs";
 import { collectCryptoRefills } from "./providers/cryptorefills.mjs";
 import { collectCoinsbee } from "./providers/coinsbee.mjs";
@@ -309,6 +310,12 @@ export async function runCollect() {
   };
 
   await fs.writeFile(path.join(DATA_DIR, "latest.json"), JSON.stringify(output), "utf8");
+
+  try {
+    await checkAndNotifyRestock(output);
+  } catch (err) {
+    console.warn("补货提醒检测异常（不影响行情写入）:", err.message);
+  }
 
   console.log(`\n=== ${ALL_SITES.length} 大平台采集结果汇总 ===`);
   for (const s of ALL_SITES) {

@@ -619,6 +619,114 @@
       font-size: 14px;
     }
 
+    /* 补货邮件提醒面板 */
+    .alert-quick-btn {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .alert-quick-btn:hover {
+      border-color: #93c5fd;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .alert-quick-btn.subscribed {
+      border-color: #6ee7b7;
+      background: var(--green-soft);
+      color: var(--green);
+    }
+    .alert-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .alert-form select,
+    .alert-form input {
+      height: 36px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: #f9fafb;
+      font-size: 13px;
+      color: var(--text);
+      outline: none;
+    }
+    .alert-form select:focus,
+    .alert-form input:focus {
+      border-color: var(--accent);
+      background: #fff;
+    }
+    .alert-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .alert-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #f9fafb;
+      flex-wrap: wrap;
+    }
+    .alert-item.disabled {
+      opacity: 0.6;
+    }
+    .alert-item-main {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .alert-item-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-xs {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      padding: 4px 9px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-xs:hover {
+      border-color: #93c5fd;
+      color: var(--accent);
+    }
+    .btn-xs.danger:hover {
+      border-color: #fca5a5;
+      color: var(--red);
+      background: var(--red-soft);
+    }
+    .alert-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border);
+    }
+
     details summary {
       cursor: pointer;
       font-size: 13px;
@@ -822,7 +930,10 @@
     <section class="panel">
       <div class="panel-header">
         <span class="panel-title">1. 选择国家 / 地区</span>
-        <span class="panel-sub" id="countrySummary">-</span>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+          <span class="panel-sub" id="countrySummary">-</span>
+          <button type="button" id="btnQuickAlert" class="alert-quick-btn" onclick="quickSubscribeCurrent()">🔔 提醒当前国家补货</button>
+        </div>
       </div>
       <input
         type="search"
@@ -894,6 +1005,43 @@
     <!-- 比价排行榜 -->
     <section class="offer-list" id="offerList"></section>
 
+    <!-- 缺货恢复供货邮件提醒 -->
+    <section class="panel" id="alertPanel" style="margin-top: 16px;">
+      <div class="panel-header">
+        <span class="panel-title">🔔 缺货恢复供货邮件提醒</span>
+        <span class="panel-sub" id="alertSummary">当上游缺货的网站恢复供货时自动发邮件</span>
+      </div>
+      <div class="alert-form">
+        <select id="alertBrandSelect" aria-label="提醒系列">
+          <option value="apple">🍎 Apple 系列</option>
+          <option value="playstation">🎮 PlayStation 系列</option>
+          <option value="xbox">❎ Xbox 系列</option>
+          <option value="steam">🕹️ Steam 系列</option>
+        </select>
+        <input
+          type="text"
+          id="alertCountryInput"
+          list="alertCountryDatalist"
+          placeholder="国家代码，如 TR / US / JP"
+          style="width: 155px; text-transform: uppercase;"
+          aria-label="提醒国家代码"
+        />
+        <datalist id="alertCountryDatalist"></datalist>
+        <select id="alertSiteSelect" aria-label="提醒网站范围">
+          <option value="*">全部网站（按站点追踪）</option>
+        </select>
+        <button type="button" class="btn-sm" onclick="addAlertRuleFromForm()">+ 添加提醒</button>
+      </div>
+      <div class="alert-list" id="alertList"></div>
+      <div class="alert-footer">
+        <span class="panel-sub" id="alertDirtyTip">已与云端同步</span>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btnSaveAlerts" class="btn-action primary" onclick="saveAlertsToGithub()" disabled>☁️ 保存到云端</button>
+          <button type="button" class="btn-action" onclick="copyAlertsJson()">📋 复制 JSON</button>
+        </div>
+      </div>
+    </section>
+
     <!-- 监控平台状态总览 -->
     <section class="panel" style="margin-top: 16px;">
       <div class="panel-header">
@@ -915,9 +1063,9 @@
       </details>
 
       <details style="margin-top: 10px;">
-        <summary>云端重采密钥管理（仅本地保存）</summary>
+        <summary>云端重采 / 补货提醒密钥管理（仅本地保存）</summary>
         <p class="panel-sub" style="margin: 6px 0;">
-          点击顶部「⚡ 云端重采」会调用 GitHub Actions 立即执行全网抓价。需配置 <code>0xGosickAlbert/apple-card-monitor</code> 仓库 <strong>Actions: Read and write</strong> 权限的 Fine-grained Token，仅保存在当前浏览器 <code>localStorage</code>。
+          点击顶部「⚡ 云端重采」需 <strong>Actions: Read and write</strong> 权限；在网页端保存「🔔 补货提醒」需同时勾选 <strong>Contents: Read and write</strong> 权限。Token 仅保存在当前浏览器 <code>localStorage</code>。
         </p>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button class="btn-sm" onclick="setGithubToken()">设置 / 更换 GitHub Token</button>
@@ -1043,6 +1191,8 @@
       renderDenoms();
       renderOffers();
       renderSiteStatuses();
+      syncAlertFormWithSelection();
+      renderAlerts();
     }
 
     function sortCountries(codes) {
@@ -1102,6 +1252,8 @@
       renderCountries();
       renderDenoms();
       renderOffers();
+      syncAlertFormWithSelection();
+      renderAlerts();
     }
 
     function pickPrimaryCurrency(offers, fallbackCur) {
@@ -1641,6 +1793,8 @@
       renderDenoms();
       renderOffers();
       renderSiteStatuses();
+      syncAlertFormWithSelection();
+      renderAlerts();
     }
 
     const GH_OWNER = "0xGosickAlbert";
@@ -1648,6 +1802,327 @@
     const GH_WORKFLOW = "monitor.yml";
     const GH_PAT_KEY = "apple_gh_pat";
     const RAW_LATEST_URL = `https://raw.githubusercontent.com/${GH_OWNER}/${GH_REPO}/main/docs/data/latest.json`;
+    const RAW_ALERTS_URL = `https://raw.githubusercontent.com/${GH_OWNER}/${GH_REPO}/main/docs/data/alerts.json`;
+
+    let alertRules = [];
+    let alertDirty = false;
+    let isSavingAlerts = false;
+
+    function normalizeAlertRule(rule) {
+      if (!rule || typeof rule !== "object") return null;
+      const brand = String(rule.brand || "apple").trim().toLowerCase();
+      const country = String(rule.country || "").trim().toUpperCase();
+      const siteId = String(rule.siteId || "*").trim().toLowerCase() || "*";
+      if (!BRAND_META.some((b) => b.id === brand) || !/^[A-Z]{2,3}$/.test(country)) return null;
+      return {
+        id: `${brand}|${country}|${siteId}`,
+        brand,
+        country,
+        siteId,
+        enabled: rule.enabled !== false,
+        createdAt: rule.createdAt || new Date().toISOString(),
+      };
+    }
+
+    async function fetchAlertRules() {
+      const ts = Date.now();
+      const urls = [`./data/alerts.json?t=${ts}`, `${RAW_ALERTS_URL}?t=${ts}`];
+      for (const u of urls) {
+        try {
+          const res = await fetch(u, { cache: "no-store" });
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (Array.isArray(data?.rules)) {
+            return data.rules.map(normalizeAlertRule).filter(Boolean);
+          }
+        } catch {
+          // 忽略并回退下一个地址
+        }
+      }
+      return [];
+    }
+
+    function populateAlertSelectors() {
+      const dl = document.getElementById("alertCountryDatalist");
+      if (dl && appData?.countries) {
+        const codes = Object.keys(appData.countries).sort();
+        dl.innerHTML = codes
+          .map((cc) => {
+            const m = appData.countries[cc];
+            return `<option value="${cc}">${m.flag || ""} ${m.name || cc} (${cc})</option>`;
+          })
+          .join("");
+      }
+      const siteSel = document.getElementById("alertSiteSelect");
+      if (siteSel && appData?.sites) {
+        const cur = siteSel.value || "*";
+        const opts = Object.entries(appData.sites).map(
+          ([id, st]) => `<option value="${id}">${st.name || id}</option>`
+        );
+        siteSel.innerHTML = `<option value="*">全部网站（按站点追踪）</option>${opts.join("")}`;
+        siteSel.value = cur;
+      }
+    }
+
+    function syncAlertFormWithSelection() {
+      const bEl = document.getElementById("alertBrandSelect");
+      const cEl = document.getElementById("alertCountryInput");
+      if (bEl && selectedBrand) bEl.value = selectedBrand;
+      if (cEl && selectedCountry) cEl.value = selectedCountry;
+    }
+
+    function updateQuickAlertBtn() {
+      const btn = document.getElementById("btnQuickAlert");
+      if (!btn || !selectedCountry) return;
+      const matched = alertRules.some(
+        (r) => r.enabled && r.brand === selectedBrand && r.country === selectedCountry
+      );
+      btn.classList.toggle("subscribed", matched);
+      const cName = appData?.countries?.[selectedCountry]?.name || selectedCountry;
+      btn.textContent = matched ? `🔔 已订阅 ${cName} 补货` : `🔔 提醒 ${cName} 补货`;
+    }
+
+    function getRuleLiveStatus(rule) {
+      const offers = getAllOffers().filter(
+        (o) =>
+          (o.brand || "apple") === rule.brand &&
+          o.country === rule.country &&
+          (rule.siteId === "*" || o.siteId === rule.siteId)
+      );
+      const inStockOffers = offers.filter((o) => o.inStock);
+      const inStockSites = new Set(inStockOffers.map((o) => o.siteId));
+      const totalSites = new Set(offers.map((o) => o.siteId));
+      if (inStockOffers.length > 0) {
+        return {
+          inStock: true,
+          html: `<span class="badge badge-save">✅ 当前有货（${inStockSites.size} 站 · ${inStockOffers.length} 规格）</span>`,
+        };
+      }
+      if (totalSites.size > 0) {
+        return {
+          inStock: false,
+          html: `<span class="badge badge-out">⏳ 当前缺货（等待恢复即发邮件）</span>`,
+        };
+      }
+      return {
+        inStock: false,
+        html: `<span class="badge badge-out">⏳ 暂无供货（上架即发邮件）</span>`,
+      };
+    }
+
+    function renderAlerts() {
+      updateQuickAlertBtn();
+      const listEl = document.getElementById("alertList");
+      const summaryEl = document.getElementById("alertSummary");
+      const dirtyEl = document.getElementById("alertDirtyTip");
+      const saveBtn = document.getElementById("btnSaveAlerts");
+      if (!listEl) return;
+
+      const enabledCount = alertRules.filter((r) => r.enabled).length;
+      if (summaryEl) {
+        summaryEl.textContent = alertRules.length
+          ? `共 ${alertRules.length} 条规则（启用 ${enabledCount} 条）· 上游缺货恢复时自动发邮件`
+          : "当上游缺货的网站恢复供货时自动发邮件";
+      }
+      if (dirtyEl) {
+        dirtyEl.textContent = alertDirty ? "⚠️ 本地已修改，请点击「保存到云端」生效" : "已与云端同步";
+        dirtyEl.style.color = alertDirty ? "var(--amber)" : "var(--muted)";
+      }
+      if (saveBtn) {
+        saveBtn.disabled = !alertDirty || isSavingAlerts;
+      }
+
+      if (!alertRules.length) {
+        listEl.innerHTML = `<div class="panel-sub" style="padding:8px 2px;">尚未添加补货提醒规则。可在上方选择「系列 + 国家」或点击国家区右上角「🔔 提醒当前国家补货」快速添加。</div>`;
+        return;
+      }
+
+      listEl.innerHTML = alertRules
+        .map((r, idx) => {
+          const bMeta = BRAND_META.find((b) => b.id === r.brand) || { name: r.brand, icon: "🎁" };
+          const cMeta = appData?.countries?.[r.country] || { name: r.country, flag: "🏳️" };
+          const siteLabel =
+            r.siteId === "*" ? "全部网站（按站点追踪）" : (appData?.sites?.[r.siteId]?.name || r.siteId);
+          const status = getRuleLiveStatus(r);
+          return `
+            <div class="alert-item ${r.enabled ? "" : "disabled"}">
+              <div class="alert-item-main">
+                <span>${bMeta.icon} ${bMeta.name}</span>
+                <span>·</span>
+                <span>${cMeta.flag || ""} ${cMeta.name} (${r.country})</span>
+                <span class="badge badge-flat">${siteLabel}</span>
+                ${r.enabled ? status.html : `<span class="badge badge-flat">已暂停</span>`}
+              </div>
+              <div class="alert-item-actions">
+                <button type="button" class="btn-xs" onclick="toggleAlertRule(${idx})">${r.enabled ? "暂停" : "启用"}</button>
+                <button type="button" class="btn-xs danger" onclick="removeAlertRule(${idx})">删除</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function addAlertRule(brand, country, siteId = "*") {
+      const normalized = normalizeAlertRule({ brand, country, siteId, enabled: true });
+      if (!normalized) {
+        alert("请输入有效的 2~3 位国家代码（例如 TR、US、JP）");
+        return false;
+      }
+      const exists = alertRules.find((r) => r.id === normalized.id);
+      if (exists) {
+        if (!exists.enabled) {
+          exists.enabled = true;
+          alertDirty = true;
+          renderAlerts();
+          return true;
+        }
+        alert("该提醒规则已在列表中");
+        return false;
+      }
+      alertRules.push(normalized);
+      alertDirty = true;
+      renderAlerts();
+      return true;
+    }
+
+    function addAlertRuleFromForm() {
+      const brand = document.getElementById("alertBrandSelect")?.value || selectedBrand;
+      const country = (document.getElementById("alertCountryInput")?.value || "").trim().toUpperCase();
+      const siteId = document.getElementById("alertSiteSelect")?.value || "*";
+      addAlertRule(brand, country, siteId);
+    }
+
+    function quickSubscribeCurrent() {
+      if (!selectedCountry) return;
+      const already = alertRules.some(
+        (r) => r.enabled && r.brand === selectedBrand && r.country === selectedCountry
+      );
+      if (!already) {
+        addAlertRule(selectedBrand, selectedCountry, "*");
+      }
+      document.getElementById("alertPanel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    function toggleAlertRule(idx) {
+      if (!alertRules[idx]) return;
+      alertRules[idx].enabled = !alertRules[idx].enabled;
+      alertDirty = true;
+      renderAlerts();
+    }
+
+    function removeAlertRule(idx) {
+      if (!alertRules[idx]) return;
+      alertRules.splice(idx, 1);
+      alertDirty = true;
+      renderAlerts();
+    }
+
+    function buildAlertsJsonPayload() {
+      return JSON.stringify(
+        {
+          rules: alertRules.map((r) => ({
+            id: r.id,
+            brand: r.brand,
+            country: r.country,
+            siteId: r.siteId,
+            enabled: r.enabled,
+            createdAt: r.createdAt || new Date().toISOString(),
+          })),
+        },
+        null,
+        2
+      ) + "\n";
+    }
+
+    async function copyAlertsJson() {
+      const text = buildAlertsJsonPayload();
+      try {
+        await navigator.clipboard.writeText(text);
+        alert("已复制 alerts.json 内容，可直接粘贴到仓库 docs/data/alerts.json");
+      } catch {
+        prompt("请手动复制下方 alerts.json 内容：", text);
+      }
+    }
+
+    function utf8ToBase64(str) {
+      const bytes = new TextEncoder().encode(str);
+      let bin = "";
+      for (const b of bytes) bin += String.fromCharCode(b);
+      return btoa(bin);
+    }
+
+    async function saveAlertsToGithub() {
+      if (isSavingAlerts) return;
+      let token = (localStorage.getItem(GH_PAT_KEY) || "").trim();
+      if (!token) {
+        const input = prompt(
+          `保存补货提醒到云端需输入 GitHub Fine-grained Token（勾选 ${GH_REPO} 仓库 Contents: Read and write 权限，仅存本地浏览器）：`
+        );
+        if (!input || !input.trim()) return;
+        token = input.trim();
+      }
+
+      isSavingAlerts = true;
+      const btn = document.getElementById("btnSaveAlerts");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ 保存中...";
+      }
+
+      const apiUrl = `https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/docs/data/alerts.json`;
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      };
+
+      try {
+        let sha = undefined;
+        const getRes = await fetch(`${apiUrl}?ref=main&t=${Date.now()}`, { headers, cache: "no-store" });
+        if (getRes.ok) {
+          const meta = await getRes.json();
+          sha = meta.sha;
+        } else if (getRes.status === 401 || getRes.status === 403) {
+          throw new Error("Token 无效或缺少 Contents: Read and write 权限");
+        }
+
+        const contentStr = buildAlertsJsonPayload();
+        const putRes = await fetch(apiUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            message: "chore: 更新补货提醒规则",
+            content: utf8ToBase64(contentStr),
+            branch: "main",
+            ...(sha ? { sha } : {}),
+          }),
+        });
+
+        if (putRes.status === 401 || putRes.status === 403) {
+          throw new Error("Token 缺少 Contents: Read and write 权限，请在 GitHub Token 设置中勾选该权限后重试");
+        }
+        if (!putRes.ok) {
+          const errBody = await putRes.text().catch(() => "");
+          throw new Error(`HTTP ${putRes.status} ${errBody.slice(0, 120)}`);
+        }
+
+        localStorage.setItem(GH_PAT_KEY, token);
+        updateTokenStatusTip();
+        alertDirty = false;
+        renderAlerts();
+        alert("已成功保存到云端！GitHub Actions 将自动按最新规则监测补货。");
+      } catch (err) {
+        alert("保存失败：" + err.message);
+      } finally {
+        isSavingAlerts = false;
+        if (btn) {
+          btn.textContent = "☁️ 保存到云端";
+        }
+        renderAlerts();
+      }
+    }
 
     let isRefreshing = false;
     let isCollecting = false;
@@ -1736,6 +2211,11 @@
         renderDenoms();
         renderOffers();
         renderSiteStatuses();
+        populateAlertSelectors();
+        if (!alertDirty) {
+          alertRules = await fetchAlertRules();
+        }
+        renderAlerts();
         updateMetaLine(silent ? "已自动更新" : (isChanged ? "已更新至最新" : "已是最新数据"));
         setTimeout(() => updateMetaLine(), 3000);
         return isChanged;
@@ -1870,6 +2350,10 @@
         renderDenoms();
         renderOffers();
         renderSiteStatuses();
+        populateAlertSelectors();
+        syncAlertFormWithSelection();
+        alertRules = await fetchAlertRules();
+        renderAlerts();
       } catch (err) {
         document.getElementById("metaLine").textContent = "数据加载失败";
         document.getElementById("offerList").innerHTML = `<div class="panel empty">无法读取行情数据：${err.message}</div>`;
