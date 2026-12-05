@@ -28,7 +28,9 @@ services:
       - GITHUB_BRANCH=main
       - SYNC_INTERVAL_SECONDS=900
       - PW_HUMAN_WAIT_SEC=120
+    entrypoint: ["bash", "/usr/local/bin/entrypoint.sh"]
     volumes:
+      - ./docker/entrypoint.sh:/usr/local/bin/entrypoint.sh
       - ./repo:/app
       - ./data:/data
     ports:

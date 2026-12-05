@@ -24,16 +24,12 @@ echo "[$(date '+%F %T')] noVNC 已就绪: http://<NAS_IP>:6080/vnc.html"
 
 # 2. 等待代理就绪（若配置了 HTTP_PROXY）
 if [ -n "${HTTP_PROXY:-}" ]; then
-  PROXY_HOSTPORT="${HTTP_PROXY#http://}"
-  PROXY_HOSTPORT="${PROXY_HOSTPORT#https://}"
-  PROXY_HOST="${PROXY_HOSTPORT%%:*}"
-  PROXY_PORT="${PROXY_HOSTPORT##*:}"
-  for i in $(seq 1 20); do
-    if curl -sS --max-time 3 -x "$HTTP_PROXY" -o /dev/null https://github.com 2>/dev/null; then
-      echo "[$(date '+%F %T')] 代理连通正常 ($PROXY_HOST:$PROXY_PORT)"
+  for i in $(seq 1 15); do
+    if curl -sS --max-time 6 -x "$HTTP_PROXY" -o /dev/null https://api.ipify.org 2>/dev/null; then
+      echo "[$(date '+%F %T')] 代理连通正常 ($HTTP_PROXY)"
       break
     fi
-    echo "[$(date '+%F %T')] 等待代理就绪 ($i/20)..."
+    echo "[$(date '+%F %T')] 等待代理就绪 ($i/15)..."
     sleep 3
   done
 fi
@@ -56,6 +52,10 @@ git config user.name "${GIT_USER_NAME:-nas-card-monitor}"
 git config user.email "${GIT_USER_EMAIL:-nas-monitor@users.noreply.github.com}"
 git config http.version HTTP/1.1
 
+# 强制脱离任何遗留 rebase / detached HEAD 状态，归位到主分支
+git rebase --abort >/dev/null 2>&1 || true
+git fetch origin "$BRANCH" >/dev/null 2>&1 && git checkout -B "$BRANCH" "origin/${BRANCH}" >/dev/null 2>&1 || true
+
 # 4. 启动内网看板 HTTP 服务（:3456）
 node scripts/serve.mjs >/tmp/serve.log 2>&1 &
 echo "[$(date '+%F %T')] 内网看板已就绪: http://<NAS_IP>:${PORT}"
@@ -64,7 +64,9 @@ echo "[$(date '+%F %T')] 内网看板已就绪: http://<NAS_IP>:${PORT}"
 run_once() {
   echo "[$(date '+%F %T')] === 开始新一轮采集 ==="
   git rebase --abort >/dev/null 2>&1 || true
-  git fetch origin "$BRANCH" >/dev/null 2>&1 && git reset --hard "origin/${BRANCH}" >/dev/null 2>&1 || true
+  if git fetch origin "$BRANCH" >/dev/null 2>&1; then
+    git checkout -B "$BRANCH" "origin/${BRANCH}" >/dev/null 2>&1 || true
+  fi
 
   set +e
   node scripts/sync-browser-playwright.mjs --only-cache
@@ -83,23 +85,23 @@ run_once() {
       PUSH_OK=0
       for i in 1 2 3; do
         git fetch origin "$BRANCH" >/dev/null 2>&1 || true
-        git reset --hard "origin/${BRANCH}" >/dev/null 2>&1 || true
+        git checkout -B "$BRANCH" "origin/${BRANCH}" >/dev/null 2>&1 || true
         cp /tmp/browser-cache.new.json docs/data/browser-cache.json
         if ! git diff --quiet docs/data/browser-cache.json; then
           git add docs/data/browser-cache.json
           git commit -m "chore: NAS 定时同步 Bitrefill / Kryptomate / Prezzee AU 浏览器快照" >/dev/null 2>&1 || true
-          if git push origin "$BRANCH" >/dev/null 2>&1; then
+          if git push origin "$BRANCH" 2>/tmp/git-push.err; then
             PUSH_OK=1
             break
           fi
+          echo "[$(date '+%F %T')] 第 $i 次推送重试: $(sed 's|x-access-token:[^@]*@|x-access-token:***@|g' /tmp/git-push.err | tail -n 1)"
         else
           PUSH_OK=1
           break
         fi
-        echo "[$(date '+%F %T')] 第 $i 次推送遇远端更新，重置到最新远端后重试..."
         sleep 3
       done
-      rm -f /tmp/browser-cache.new.json
+      rm -f /tmp/browser-cache.new.json /tmp/git-push.err
       if [ "$PUSH_OK" -eq 1 ]; then
         echo "[$(date '+%F %T')] 已推送最新浏览器快照至 GitHub，将自动触发 Pages 公网更新"
       else
