@@ -52,9 +52,14 @@ git config user.name "${GIT_USER_NAME:-nas-card-monitor}"
 git config user.email "${GIT_USER_EMAIL:-nas-monitor@users.noreply.github.com}"
 git config http.version HTTP/1.1
 
-# 强制脱离任何遗留 rebase / detached HEAD 状态，归位到主分支
-git rebase --abort >/dev/null 2>&1 || true
-git fetch origin "$BRANCH" >/dev/null 2>&1 && git checkout -B "$BRANCH" "origin/${BRANCH}" >/dev/null 2>&1 || true
+# 强制脱离任何遗留 rebase / detached HEAD / 本地脏文件，严格归位到远端最新主分支
+sync_to_remote() {
+  git rebase --abort >/dev/null 2>&1 || true
+  git reset --hard HEAD >/dev/null 2>&1 || true
+  git fetch origin "$BRANCH" >/dev/null 2>&1 && git checkout -f -B "$BRANCH" "origin/${BRANCH}" >/dev/null 2>&1
+}
+
+sync_to_remote || true
 
 # 4. 启动内网看板 HTTP 服务（:3456）
 node scripts/serve.mjs >/tmp/serve.log 2>&1 &
@@ -63,10 +68,7 @@ echo "[$(date '+%F %T')] 内网看板已就绪: http://<NAS_IP>:${PORT}"
 # 5. 24 小时循环同步（浏览器快照 -> 推送 browser-cache.json 触发 GitHub Pages 部署 -> 全站 16 平台聚合）
 run_once() {
   echo "[$(date '+%F %T')] === 开始新一轮采集 ==="
-  git rebase --abort >/dev/null 2>&1 || true
-  if git fetch origin "$BRANCH" >/dev/null 2>&1; then
-    git checkout -B "$BRANCH" "origin/${BRANCH}" >/dev/null 2>&1 || true
-  fi
+  sync_to_remote || echo "[$(date '+%F %T')] 警告: 采集前拉取远端失败，暂用本地工作区继续"
 
   set +e
   node scripts/sync-browser-playwright.mjs --only-cache
@@ -84,27 +86,30 @@ run_once() {
       cp docs/data/browser-cache.json /tmp/browser-cache.new.json
       PUSH_OK=0
       for i in 1 2 3; do
-        git fetch origin "$BRANCH" >/dev/null 2>&1 || true
-        git checkout -B "$BRANCH" "origin/${BRANCH}" >/dev/null 2>&1 || true
+        if ! sync_to_remote; then
+          echo "[$(date '+%F %T')] 第 $i 次同步远端失败，3秒后重试..."
+          sleep 3
+          continue
+        fi
         cp /tmp/browser-cache.new.json docs/data/browser-cache.json
-        if ! git diff --quiet docs/data/browser-cache.json; then
-          git add docs/data/browser-cache.json
-          git commit -m "chore: NAS 定时同步 Bitrefill / Kryptomate / Prezzee AU 浏览器快照" >/dev/null 2>&1 || true
-          if git push origin "$BRANCH" 2>/tmp/git-push.err; then
-            PUSH_OK=1
-            break
-          fi
-          echo "[$(date '+%F %T')] 第 $i 次推送重试: $(sed 's|x-access-token:[^@]*@|x-access-token:***@|g' /tmp/git-push.err | tail -n 1)"
-        else
+        if git diff --quiet docs/data/browser-cache.json; then
+          echo "[$(date '+%F %T')] 与远端最新 browser-cache.json 一致，无需推送"
+          PUSH_OK=2
+          break
+        fi
+        git add docs/data/browser-cache.json
+        git commit -m "chore: NAS 定时同步 Bitrefill / Kryptomate / Prezzee AU 浏览器快照" >/dev/null 2>&1
+        if git push origin "$BRANCH" 2>/tmp/git-push.err; then
           PUSH_OK=1
           break
         fi
+        echo "[$(date '+%F %T')] 第 $i 次推送重试: $(sed 's|x-access-token:[^@]*@|x-access-token:***@|g' /tmp/git-push.err | tail -n 1)"
         sleep 3
       done
       rm -f /tmp/browser-cache.new.json /tmp/git-push.err
       if [ "$PUSH_OK" -eq 1 ]; then
         echo "[$(date '+%F %T')] 已推送最新浏览器快照至 GitHub，将自动触发 Pages 公网更新"
-      else
+      elif [ "$PUSH_OK" -eq 0 ]; then
         echo "[$(date '+%F %T')] 推送失败，下轮继续重试"
       fi
     else
