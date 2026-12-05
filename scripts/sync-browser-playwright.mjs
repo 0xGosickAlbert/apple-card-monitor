@@ -7,6 +7,7 @@ import { runCollect } from "./collect.mjs";
 const CACHE_FILE = path.join(DATA_DIR, "browser-cache.json");
 const PROFILE_DIR = process.env.PW_PROFILE_DIR || "/data/chrome-profile";
 const PROXY_URL = process.env.PW_PROXY || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || "";
+const CHROMIUM_PATH = process.env.PW_CHROMIUM_PATH || "";
 const WAIT_HUMAN_SEC = Number(process.env.PW_HUMAN_WAIT_SEC || 0); // 遇人机验证时在 noVNC 停留等待秒数（默认 0 不阻塞其余站点；需要手点过盾时可设 300）
 
 async function loadPlaywright() {
@@ -292,6 +293,7 @@ async function main() {
 
   const launchOpts = {
     headless: false,
+    ...(CHROMIUM_PATH ? { executablePath: CHROMIUM_PATH } : {}),
     viewport: { width: 1366, height: 820 },
     locale: "en-AU",
     args: [
