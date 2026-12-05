@@ -60,11 +60,11 @@ git config http.version HTTP/1.1
 node scripts/serve.mjs >/tmp/serve.log 2>&1 &
 echo "[$(date '+%F %T')] 内网看板已就绪: http://<NAS_IP>:${PORT}"
 
-# 5. 24 小时循环同步（浏览器快照 -> 全站 16 平台聚合 -> 推送 browser-cache.json 触发 GitHub Pages 部署）
+# 5. 24 小时循环同步（浏览器快照 -> 推送 browser-cache.json 触发 GitHub Pages 部署 -> 全站 16 平台聚合）
 run_once() {
   echo "[$(date '+%F %T')] === 开始新一轮采集 ==="
-  git checkout -- docs/data/latest.json docs/data/alert-state.json >/dev/null 2>&1 || true
-  git pull --rebase --autostash origin "$BRANCH" >/dev/null 2>&1 || true
+  git rebase --abort >/dev/null 2>&1 || true
+  git fetch origin "$BRANCH" >/dev/null 2>&1 && git reset --hard "origin/${BRANCH}" >/dev/null 2>&1 || true
 
   set +e
   node scripts/sync-browser-playwright.mjs --only-cache
@@ -79,25 +79,31 @@ run_once() {
   # 推送浏览器快照（自动触发 GitHub Actions 执行补货提醒并发布 GitHub Pages 公网页面）
   if [ -n "${GITHUB_TOKEN:-}" ]; then
     if ! git diff --quiet docs/data/browser-cache.json; then
-      git add docs/data/browser-cache.json
-      git commit -m "chore: NAS 定时同步 Bitrefill / Kryptomate / Prezzee AU 浏览器快照" || true
-    fi
-    AHEAD=$(git rev-list --count "origin/${BRANCH}..HEAD" 2>/dev/null || echo 0)
-    if [ "$AHEAD" -gt 0 ]; then
+      cp docs/data/browser-cache.json /tmp/browser-cache.new.json
       PUSH_OK=0
       for i in 1 2 3; do
-        if git push origin "$BRANCH" >/dev/null 2>&1; then
+        git fetch origin "$BRANCH" >/dev/null 2>&1 || true
+        git reset --hard "origin/${BRANCH}" >/dev/null 2>&1 || true
+        cp /tmp/browser-cache.new.json docs/data/browser-cache.json
+        if ! git diff --quiet docs/data/browser-cache.json; then
+          git add docs/data/browser-cache.json
+          git commit -m "chore: NAS 定时同步 Bitrefill / Kryptomate / Prezzee AU 浏览器快照" >/dev/null 2>&1 || true
+          if git push origin "$BRANCH" >/dev/null 2>&1; then
+            PUSH_OK=1
+            break
+          fi
+        else
           PUSH_OK=1
           break
         fi
-        echo "[$(date '+%F %T')] 第 $i 次推送遇远端更新，rebase 后重试..."
-        git pull --rebase --autostash origin "$BRANCH" >/dev/null 2>&1 || true
+        echo "[$(date '+%F %T')] 第 $i 次推送遇远端更新，重置到最新远端后重试..."
         sleep 3
       done
+      rm -f /tmp/browser-cache.new.json
       if [ "$PUSH_OK" -eq 1 ]; then
         echo "[$(date '+%F %T')] 已推送最新浏览器快照至 GitHub，将自动触发 Pages 公网更新"
       else
-        echo "[$(date '+%F %T')] 推送失败，已保留本地提交等待下轮重试"
+        echo "[$(date '+%F %T')] 推送失败，下轮继续重试"
       fi
     else
       echo "[$(date '+%F %T')] 浏览器快照无变化，跳过推送"
