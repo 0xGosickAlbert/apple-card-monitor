@@ -17,6 +17,7 @@ import { collectInstantGaming } from "./providers/instantgaming.mjs";
 import { collectDriffle } from "./providers/driffle.mjs";
 import { collectTurgame } from "./providers/turgame.mjs";
 import { collectOyunfor } from "./providers/oyunfor.mjs";
+import { collectJbHiFi } from "./providers/jbhifi.mjs";
 
 const ALL_SITES = [
   { id: "tamana", name: "Tamana", mode: "api", paymentType: "crypto" },
@@ -33,7 +34,8 @@ const ALL_SITES = [
   { id: "driffle", name: "Driffle", mode: "ssr", paymentType: "fiat" },
   { id: "turgame", name: "Turgame", mode: "ssr", paymentType: "fiat" },
   { id: "oyunfor", name: "Oyunfor", mode: "ssr", paymentType: "fiat" },
-  { id: "loaded", name: "Loaded", mode: "browser", paymentType: "fiat" },
+  { id: "jbhifi", name: "JB Hi-Fi", mode: "api", paymentType: "fiat" },
+  { id: "prezzee_au", name: "Prezzee AU", mode: "browser", paymentType: "fiat" },
 ];
 
 const SITE_META_MAP = new Map(ALL_SITES.map((s) => [s.id, s]));
@@ -104,6 +106,7 @@ export async function runCollect() {
     { id: "driffle", fn: () => collectDriffle(rates) },
     { id: "turgame", fn: () => collectTurgame(rates) },
     { id: "oyunfor", fn: () => collectOyunfor(rates) },
+    { id: "jbhifi", fn: () => collectJbHiFi(rates) },
   ];
 
   const siteStats = {};
@@ -164,10 +167,10 @@ export async function runCollect() {
     };
   }
 
-  // 合并纯浏览器快照站点（Kryptomate / Loaded）
+  // 合并纯浏览器快照站点（Kryptomate / Prezzee AU）
   for (const bSite of [
     { id: "kryptomate", name: "Kryptomate", paymentType: "crypto" },
-    { id: "loaded", name: "Loaded", paymentType: "fiat" },
+    { id: "prezzee_au", name: "Prezzee AU", paymentType: "fiat" },
   ]) {
     const cacheObj = browserCache?.sites?.[bSite.id];
     const bOffers = (cacheObj?.offers?.length

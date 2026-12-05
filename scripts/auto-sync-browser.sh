@@ -26,15 +26,15 @@ cd "$REPO_DIR"
 # 同步远端提交，避免推送冲突
 git -c http.version=HTTP/1.1 pull --rebase --autostash origin main >/dev/null 2>&1 || true
 
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] 开始同步 Bitrefill & Kryptomate 浏览器快照..."
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] 开始同步 Bitrefill / Kryptomate / Prezzee AU 浏览器快照..."
 set +e
 node scripts/sync-browser.mjs --only-cache
 SYNC_CODE=$?
 set -e
 
 if [ "$SYNC_CODE" -eq 2 ]; then
-  echo "[$(date '+%Y-%m-%d %H:%M:%S')] 部分站点触发 Cloudflare 人机验证，等待用户在 ego-browser 中点击验证（已保存其余站点快照）"
-  osascript -e 'display notification "Bitrefill / Kryptomate / Loaded 触发人机验证，请在 ego-browser 中点击验证" with title "礼品卡监控"' >/dev/null 2>&1 || true
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] 部分站点触发人机验证，等待用户在 ego-browser 中点击验证（已保存其余站点快照）"
+  osascript -e 'display notification "Bitrefill / Kryptomate / Prezzee AU 触发人机验证，请在 ego-browser 中点击验证" with title "礼品卡监控"' >/dev/null 2>&1 || true
 elif [ "$SYNC_CODE" -ne 0 ]; then
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] 同步失败，退出码: $SYNC_CODE"
   exit "$SYNC_CODE"
