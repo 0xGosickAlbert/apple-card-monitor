@@ -3,3 +3,7 @@
 node_modules/
 .DS_Store
 tmp/
+mihomo/
+docker/mihomo/
+docker/data/
+docker/repo/

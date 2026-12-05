@@ -91,11 +91,14 @@ export function sleep(ms) {
 
 export async function fetchWithRetry(url, options = {}, { timeoutMs = 15000, retries = 2 } = {}) {
   const host = new URL(url).host;
+  const hasEnvProxy = Boolean(
+    process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy
+  );
   let lastErr;
   for (let i = 0; i <= retries; i++) {
     try {
       let res;
-      if (curlPreferredHosts.has(host)) {
+      if (hasEnvProxy || curlPreferredHosts.has(host)) {
         res = await curlRequest(url, options, timeoutMs);
       } else {
         try {

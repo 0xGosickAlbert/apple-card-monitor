@@ -1,0 +1,36 @@
+services:
+  mihomo:
+    image: metacubex/mihomo:latest
+    container_name: card-monitor-proxy
+    restart: unless-stopped
+    volumes:
+      - ./mihomo:/root/.config/mihomo
+    ports:
+      - "7890:7890"
+      - "9090:9090"
+
+  monitor:
+    build:
+      context: ./docker
+      dockerfile: Dockerfile
+    container_name: card-monitor-worker
+    restart: unless-stopped
+    depends_on:
+      - mihomo
+    shm_size: "1gb"
+    env_file:
+      - ./.env
+    environment:
+      - HTTP_PROXY=http://mihomo:7890
+      - HTTPS_PROXY=http://mihomo:7890
+      - NO_PROXY=localhost,127.0.0.1,mihomo
+      - GITHUB_REPO=0xGosickAlbert/apple-card-monitor
+      - GITHUB_BRANCH=main
+      - SYNC_INTERVAL_SECONDS=900
+      - PW_HUMAN_WAIT_SEC=120
+    volumes:
+      - ./repo:/app
+      - ./data:/data
+    ports:
+      - "3456:3456"
+      - "6080:6080"
