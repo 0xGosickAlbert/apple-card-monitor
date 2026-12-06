@@ -9,6 +9,7 @@ const QUERIES = [
   "Xbox Gift Card Digital",
   "Steam Gift Card Digital",
   "Nintendo eShop Card Digital",
+  "Roblox Digital Gift Card",
 ];
 
 function parseAudFaceValue(title) {

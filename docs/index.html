@@ -372,11 +372,11 @@
 
     .brand-dock {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 6px;
       padding: 6px;
       margin-bottom: 16px;
-      border-radius: var(--radius-pill);
+      border-radius: var(--radius-lg);
       background: var(--bg-surface-glass);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
@@ -1725,6 +1725,8 @@
             <option value="steam">Steam 系列</option>
             <option value="nintendo">Nintendo 系列</option>
             <option value="uber">Uber 系列</option>
+            <option value="roblox">Roblox 系列</option>
+            <option value="blizzard">Blizzard 系列</option>
           </select>
           <input
             type="text"
@@ -1827,6 +1829,8 @@
       steam: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><circle cx="15" cy="9.5" r="2.2"></circle><circle cx="9.5" cy="15" r="1.8"></circle><path d="M13.2 11 11 13.5"></path></svg>`,
       nintendo: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="3"></rect><rect x="14" y="4" width="7" height="16" rx="3"></rect><circle cx="6.5" cy="9.5" r="1.2" fill="currentColor"></circle><circle cx="17.5" cy="14.5" r="1.2" fill="currentColor"></circle></svg>`,
       uber: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11"></path><rect x="3" y="11" width="18" height="6" rx="2"></rect><circle cx="7.5" cy="17" r="1.5"></circle><circle cx="16.5" cy="17" r="1.5"></circle></svg>`,
+      roblox: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="15" height="15" rx="2" transform="rotate(14 12 12)"></rect><rect x="10" y="10" width="4" height="4" rx="0.6" transform="rotate(14 12 12)"></rect></svg>`,
+      blizzard: `<svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 5.5 12 8l2.5-2.5M9.5 18.5 12 16l2.5 2.5"></path></svg>`,
     };
 
     const BRAND_META = [
@@ -1836,6 +1840,8 @@
       { id: "steam", name: "Steam 系列" },
       { id: "nintendo", name: "Nintendo 系列" },
       { id: "uber", name: "Uber 系列" },
+      { id: "roblox", name: "Roblox 系列" },
+      { id: "blizzard", name: "Blizzard 系列" },
     ];
 
     const PIPELINE_GROUPS = [

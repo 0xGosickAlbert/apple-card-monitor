@@ -52,18 +52,18 @@ export async function collectByteTopup(rates = {}) {
   const now = new Date().toISOString();
   const productMap = new Map();
 
-  for (const q of ["Apple", "iTunes", "App Store", "PlayStation", "Xbox", "Steam", "Nintendo eShop", "Uber"]) {
+  for (const q of ["Apple", "iTunes", "App Store", "PlayStation", "Xbox", "Steam", "Nintendo eShop", "Uber", "Roblox", "Blizzard"]) {
     try {
       const searchHtml = await fetchText(`${BASE_URL}/products?q=${encodeURIComponent(q)}`, {}, { timeoutMs: 15000 });
       const unescaped = searchHtml.replace(/\\"/g, '"');
-      const matches = [...unescaped.matchAll(/"id":"(\d+)","name":"([^"]*(?:Apple|iTunes|App\s*Store|PlayStation|PSN|Xbox|Steam|Nintendo|Uber)[^"]*)"[^}]*?"region":"([A-Z]{2})"/gi)];
+      const matches = [...unescaped.matchAll(/"id":"(\d+)","name":"([^"]*(?:Apple|iTunes|App\s*Store|PlayStation|PSN|Xbox|Steam|Nintendo|Uber|Roblox|Blizzard|Battle\.?net)[^"]*)"[^}]*?"region":"([A-Z]{2})"/gi)];
       for (const m of matches) {
         const brandSeries = detectBrandSeries(m[2]);
         if (!brandSeries) continue;
         productMap.set(m[1], { id: m[1], name: m[2], region: m[3], brandSeries });
       }
       // 兜底匹配未紧邻 region 的产品 id
-      const idMatches = [...unescaped.matchAll(/"id":"(\d+)","name":"([^"]*(?:Apple|iTunes|App\s*Store|PlayStation|PSN|Xbox|Steam|Nintendo|Uber)[^"]*)"/gi)];
+      const idMatches = [...unescaped.matchAll(/"id":"(\d+)","name":"([^"]*(?:Apple|iTunes|App\s*Store|PlayStation|PSN|Xbox|Steam|Nintendo|Uber|Roblox|Blizzard|Battle\.?net)[^"]*)"/gi)];
       for (const m of idMatches) {
         const brandSeries = detectBrandSeries(m[2]);
         if (!brandSeries) continue;
@@ -83,6 +83,8 @@ export async function collectByteTopup(rates = {}) {
     { id: "4038", name: "Steam USD Global", region: "WW", brandSeries: "steam" },
     { id: "8293", name: "Nintendo eShop", region: "US", brandSeries: "nintendo" },
     { id: "4280", name: "Uber Rides & Eats USA", region: "US", brandSeries: "uber" },
+    { id: "3871", name: "Roblox USA", region: "US", brandSeries: "roblox" },
+    { id: "2355", name: "Blizzard (Battle.net) USA", region: "US", brandSeries: "blizzard" },
   ]) {
     if (!productMap.has(fb.id)) {
       productMap.set(fb.id, fb);

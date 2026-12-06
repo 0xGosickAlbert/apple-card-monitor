@@ -401,6 +401,8 @@ export const BRAND_SERIES = [
   { id: "steam", name: "Steam 系列", icon: "🕹️" },
   { id: "nintendo", name: "Nintendo 系列", icon: "🍄" },
   { id: "uber", name: "Uber 系列", icon: "🚗" },
+  { id: "roblox", name: "Roblox 系列", icon: "🧱" },
+  { id: "blizzard", name: "Blizzard 系列", icon: "❄️" },
 ];
 
 export const EXCLUDED_COUNTRIES = new Set(["KR", "MY", "HK", "DM"]);
@@ -411,6 +413,8 @@ export const EXCLUDED_COUNTRIES_BY_BRAND = {
   steam: new Set(["DM"]),
   nintendo: new Set(["DM"]),
   uber: new Set(["DM"]),
+  roblox: new Set(["DM"]),
+  blizzard: new Set(["DM"]),
 };
 
 const GLOBAL_EXCLUDED_COUNTRIES = new Set(["WW", "XI"]);
@@ -554,7 +558,33 @@ export function isUberBrandName(name) {
 }
 
 /**
- * 统一判断商品名称所属礼品卡系列（apple / playstation / xbox / steam / nintendo / uber），非目标礼品卡返回 null
+ * 识别 Roblox 储值礼品卡（严格排除 Premium 会员、纯 Robux 点数包及游戏内道具）
+ */
+export function isRobloxBrandName(name) {
+  if (!name) return false;
+  const s = String(name).trim();
+  const excluded =
+    /\b(premium|membership|subscription|gametime|game\s*time|blade\s*ball|tokens?|pass|bundle|edition|dlc|console|controller|toy|plush|xbox|\d+\s*robux|\d+\s*(?:m|mo|month|months|day|days|week|weeks|year|years|yr)|aylık)\b/i;
+  if (excluded.test(s)) return false;
+  return /^roblox\b/i.test(s) ||
+    /\broblox\s+(?:digital\s+)?(?:gift\s*card|card|voucher|top[- ]?up|balance|credit|e-?card)\b/i.test(s);
+}
+
+/**
+ * 识别 Blizzard / Battle.net 战网余额礼品卡（严格排除 WoW 点卡月卡、游戏本体/DLC/点数及近似拼写）
+ */
+export function isBlizzardBrandName(name) {
+  if (!name) return false;
+  const s = String(name).trim();
+  const excluded =
+    /\b(world\s*of\s*warcraft|wow|gametime|game\s*time|diablo|overwatch|hearthstone|starcraft|call\s*of\s*duty|warzone|warcraft|battlefield|battlegrounds|battletech|membership|subscription|expansion|pack|pass|plus|bundle|edition|dlc|points|coins|tokens?|skins|console|controller|\d+\s*(?:m|mo|month|months|day|days|week|weeks|year|years|yr)|aylık)\b/i;
+  if (excluded.test(s)) return false;
+  return /^(?:blizzard|battle\.?net)\b/i.test(s) ||
+    /\b(?:blizzard|battle\.?net)\s+(?:balance|gift\s*card|card|voucher|top[- ]?up|credit|e-?card)\b/i.test(s);
+}
+
+/**
+ * 统一判断商品名称所属礼品卡系列（apple / playstation / xbox / steam / nintendo / uber / roblox / blizzard），非目标礼品卡返回 null
  */
 export function detectBrandSeries(name) {
   if (isAppleBrandName(name)) return "apple";
@@ -563,6 +593,8 @@ export function detectBrandSeries(name) {
   if (isSteamBrandName(name)) return "steam";
   if (isNintendoBrandName(name)) return "nintendo";
   if (isUberBrandName(name)) return "uber";
+  if (isRobloxBrandName(name)) return "roblox";
+  if (isBlizzardBrandName(name)) return "blizzard";
   return null;
 }
 

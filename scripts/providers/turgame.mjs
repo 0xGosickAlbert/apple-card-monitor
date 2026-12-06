@@ -11,6 +11,8 @@ const CATEGORY_PAGES = [
   { brand: "nintendo", url: "https://www.turgame.com/nintendo/" },
   { brand: "uber", url: "https://www.turgame.com/uber/" },
   { brand: "uber", url: "https://www.turgame.com/uber-eats/" },
+  { brand: "roblox", url: "https://www.turgame.com/roblox/" },
+  { brand: "blizzard", url: "https://www.turgame.com/blizzard/" },
 ];
 
 const CUR_TO_COUNTRY = {

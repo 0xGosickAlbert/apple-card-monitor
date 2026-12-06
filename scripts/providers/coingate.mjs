@@ -16,6 +16,9 @@ const BRAND_SLUGS = [
   { slug: "uber-rides", brand: "uber" },
   { slug: "uber-uber-eats", brand: "uber" },
   { slug: "uber-eats-only", brand: "uber" },
+  { slug: "roblox", brand: "roblox" },
+  { slug: "blizzard-entertainment", brand: "blizzard" },
+  { slug: "battle-net", brand: "blizzard" },
 ];
 
 /**
@@ -59,7 +62,7 @@ export async function collectCoinGate(rates = {}) {
           for (const d of data?.denominations || []) {
             if (!d?.gift_card_id) continue;
             const title = `${d.title || ""} ${d.name || ""} ${d.label || ""}`;
-            if (/\b(uber\s*one|month|months|day|days|year|years|pass|plus|gold|ultimate|ea\s*play|online|family|individual|expansion|membership|subscription)\b/i.test(title)) {
+            if (/\b(uber\s*one|premium|gametime|game\s*time|world\s*of\s*warcraft|wow|diablo|overwatch|month|months|day|days|year|years|pass|plus|gold|ultimate|ea\s*play|online|family|individual|expansion|membership|subscription)\b/i.test(title)) {
               continue;
             }
             const currency = String(d.currency || "USD").toUpperCase();
