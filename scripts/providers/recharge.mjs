@@ -21,6 +21,7 @@ const BRAND_PAGES = [
   { slug: "playstation-store", brand: "playstation", countries: EXTENDED_COUNTRIES },
   { slug: "xbox-gift-card", brand: "xbox", countries: EXTENDED_COUNTRIES },
   { slug: "steam", brand: "steam", countries: EXTENDED_COUNTRIES },
+  { slug: "nintendo-eshop", brand: "nintendo", countries: EXTENDED_COUNTRIES },
 ];
 
 function collectProductsFromLdJson(node, out) {

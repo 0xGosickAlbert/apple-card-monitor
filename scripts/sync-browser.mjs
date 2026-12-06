@@ -267,7 +267,7 @@ try {
     process.exit(0);
   }
   const kmMap = new Map();
-  for (const kw of ["Apple", "iTunes", "App Store", "PlayStation", "PSN", "Xbox", "Steam"]) {
+  for (const kw of ["Apple", "iTunes", "App Store", "PlayStation", "PSN", "Xbox", "Steam", "Nintendo", "Nintendo eShop"]) {
     const kmRes = await page.fetch("https://cryptomate.store/api/v2/home_search?key=" + encodeURIComponent(kw), { timeout: 15000 });
     if (kmRes.ok) {
       const kmJson = JSON.parse(kmRes.body);
@@ -304,7 +304,7 @@ try {
     process.exit(0);
   } else {
     const slugSet = new Set();
-    for (const q of ["apple", "itunes", "app store", "playstation", "psn", "xbox", "steam"]) {
+    for (const q of ["apple", "itunes", "app store", "playstation", "psn", "xbox", "steam", "nintendo", "nintendo eshop"]) {
       const omniRes = await brPage.fetch("https://www.bitrefill.com/api/omni?q=" + encodeURIComponent(q) + "&limit=100", { timeout: 15000 });
       if (omniRes.ok) {
         const oj = JSON.parse(omniRes.body);
@@ -312,7 +312,7 @@ try {
           const bn = String(p.baseName || "").toLowerCase();
           const nm = String(p.name || "").toLowerCase();
           const id = String(p._id || "").toLowerCase();
-          const isExcludedItem = /(game[- ]?pass|gamepass|ps[- ]?plus|playstation[- ]?plus|playstation[- ]?now|ea[- ]?play|ultimate|month|days|points|coins|random|mystery|deck|dlc|bundle|edition|skins)/i.test(id + " " + nm);
+          const isExcludedItem = /(game[- ]?pass|gamepass|ps[- ]?plus|playstation[- ]?plus|playstation[- ]?now|ea[- ]?play|switch[- ]?online|online|membership|family|individual|expansion|ultimate|month|days|points|coins|random|mystery|deck|dlc|bundle|edition|skins)/i.test(id + " " + nm);
           if (isExcludedItem) continue;
           if (
             bn === "apple" ||
@@ -321,18 +321,21 @@ try {
             bn.includes("playstation") ||
             bn.includes("xbox") ||
             bn.includes("steam") ||
+            bn.includes("nintendo") ||
             nm.includes("itunes") ||
             nm.includes("app store") ||
             nm.includes("playstation") ||
             nm.includes("xbox") ||
             nm.includes("steam") ||
+            nm.includes("nintendo") ||
             id.startsWith("apple-") ||
             id.startsWith("itunes-") ||
             id.startsWith("app-store-") ||
             id.startsWith("playstation-") ||
             id.startsWith("psn-") ||
             id.startsWith("xbox-") ||
-            id.startsWith("steam-")
+            id.startsWith("steam-") ||
+            id.startsWith("nintendo-")
           ) {
             slugSet.add(p._id);
           }
@@ -381,8 +384,8 @@ try {
     for (const m of smRes.body.matchAll(/<loc>([^<]+)<\\/loc>/gi)) {
       const u = m[1];
       if (!/\\/store\\//.test(u)) continue;
-      if (!/(apple|itunes|app-store|playstation|psn|xbox|steam)/i.test(u)) continue;
-      if (/(game[- ]?pass|live[- ]?gold|ps[- ]?plus|playstation[- ]?plus|ultimate|essential)/i.test(u)) continue;
+      if (!/(apple|itunes|app-store|playstation|psn|xbox|steam|nintendo|eshop)/i.test(u)) continue;
+      if (/(game[- ]?pass|live[- ]?gold|ps[- ]?plus|playstation[- ]?plus|switch[- ]?online|online|membership|family|individual|expansion|ultimate|essential)/i.test(u)) continue;
       targetUrls.push(u);
     }
     let pzBlocked = false;

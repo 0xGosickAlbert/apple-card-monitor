@@ -8,6 +8,7 @@ const QUERIES = [
   "PlayStation Store Wallet Gift Card Digital",
   "Xbox Gift Card Digital",
   "Steam Gift Card Digital",
+  "Nintendo eShop Card Digital",
 ];
 
 function parseAudFaceValue(title) {
@@ -56,7 +57,7 @@ export async function collectJbHiFi(rates = {}) {
     const title = String(p.title || "").trim();
     const handle = String(p.handle || "").trim();
     const isDigital = /digital/i.test(title) || /digital/i.test(handle);
-    const isCard = /gift\s*card|wallet/i.test(title);
+    const isCard = /gift\s*card|wallet|eshop\s*card/i.test(title);
     if (!isDigital || !isCard) continue;
 
     const brand = detectBrandSeries(title);

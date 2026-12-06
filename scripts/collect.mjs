@@ -324,13 +324,13 @@ export async function runCollect() {
   for (const s of ALL_SITES) {
     const st = siteStats[s.id];
     const b = st.byBrand || {};
-    const detail = `A:${b.apple?.offerCount || 0} P:${b.playstation?.offerCount || 0} X:${b.xbox?.offerCount || 0} S:${b.steam?.offerCount || 0}`;
+    const detail = `A:${b.apple?.offerCount || 0} P:${b.playstation?.offerCount || 0} X:${b.xbox?.offerCount || 0} S:${b.steam?.offerCount || 0} N:${b.nintendo?.offerCount || 0}`;
     console.log(
       `  - ${st.name.padEnd(14)} | 状态: ${String(st.status).padEnd(14)} | 国家: ${String(st.countryCount).padStart(2)} | 规格数: ${String(st.offerCount).padStart(4)} (${detail}) | 耗时: ${st.elapsedMs}ms`
     );
   }
   console.log(
-    `分系列汇总 -> Apple: ${brands.apple.countryCount}国/${brands.apple.offerCount}条 | PlayStation: ${brands.playstation.countryCount}国/${brands.playstation.offerCount}条 | Xbox: ${brands.xbox.countryCount}国/${brands.xbox.offerCount}条 | Steam: ${brands.steam.countryCount}国/${brands.steam.offerCount}条`
+    `分系列汇总 -> Apple: ${brands.apple.countryCount}国/${brands.apple.offerCount}条 | PlayStation: ${brands.playstation.countryCount}国/${brands.playstation.offerCount}条 | Xbox: ${brands.xbox.countryCount}国/${brands.xbox.offerCount}条 | Steam: ${brands.steam.countryCount}国/${brands.steam.offerCount}条 | Nintendo: ${brands.nintendo.countryCount}国/${brands.nintendo.offerCount}条`
   );
   console.log(`总计有效报价: ${finalOffers.length} 条 | 覆盖国家/地区: ${Object.keys(countries).length} 个\n`);
   return output;

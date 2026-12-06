@@ -391,6 +391,7 @@ export const BRAND_SERIES = [
   { id: "playstation", name: "PlayStation 系列", icon: "🎮" },
   { id: "xbox", name: "Xbox 系列", icon: "❎" },
   { id: "steam", name: "Steam 系列", icon: "🕹️" },
+  { id: "nintendo", name: "Nintendo 系列", icon: "🍄" },
 ];
 
 export const EXCLUDED_COUNTRIES = new Set(["KR", "MY", "HK", "DM"]);
@@ -399,6 +400,7 @@ export const EXCLUDED_COUNTRIES_BY_BRAND = {
   playstation: new Set(["TW"]),
   xbox: new Set(["DM", "MH", "TL", "ZW", "WW"]),
   steam: new Set(["DM"]),
+  nintendo: new Set(["DM"]),
 };
 
 /**
@@ -480,13 +482,30 @@ export function isSteamBrandName(name) {
 }
 
 /**
- * 统一判断商品名称所属礼品卡系列（apple / playstation / xbox / steam），非目标礼品卡返回 null
+ * 识别 Nintendo / Nintendo eShop 储值礼品卡（严格排除 Switch Online 会员订阅、游戏本体及硬件）
+ */
+export function isNintendoBrandName(name) {
+  if (!name) return false;
+  const s = String(name).trim();
+  const excluded =
+    /\b(online|membership|subscription|family|individual|expansion|pack|pass|plus|console|oled|lite|joy[- ]?con|controller|amiibo|dock|charger|cable|case|edition|bundle|dlc|season|demo|beta|soundtrack|points|coins|vbucks|v-bucks|skins|random|mystery|\d+\s*(?:month|months|day|days|week|weeks|year|years|mo|yr)|aylık)\b/i;
+  if (excluded.test(s)) return false;
+  if (/^nintendo(?:\s+eshop)?$/i.test(s)) return true;
+  if (/\bnintendo\s+(?:eshop(?:\s+(?:gift\s*)?card)?|gift\s*card|store\s*(?:gift\s*)?card|wallet|voucher|top[- ]?up|balance|prepaid\s*card)\b/i.test(s)) {
+    return true;
+  }
+  return /^nintendo(?:\s+(?:[a-z]{2}|usa|uk|europe|global|united\s+states|united\s+kingdom|japan|canada|australia|germany|france|spain|italy|netherlands|switzerland|poland|brazil|mexico|hong\s+kong|korea|south\s+africa|new\s+zealand|sweden|norway|denmark|belgium|austria|portugal|ireland|finland))?\s+(?:eshop|gift\s*card|card|wallet|voucher|top[- ]?up|balance|credit|usd|eur|gbp|jpy|cad|aud|chf|pln|brl|mxn|hkd|krw|zar|nzd|sek|nok|dkk|\d+)\b/i.test(s);
+}
+
+/**
+ * 统一判断商品名称所属礼品卡系列（apple / playstation / xbox / steam / nintendo），非目标礼品卡返回 null
  */
 export function detectBrandSeries(name) {
   if (isAppleBrandName(name)) return "apple";
   if (isPlayStationBrandName(name)) return "playstation";
   if (isXboxBrandName(name)) return "xbox";
   if (isSteamBrandName(name)) return "steam";
+  if (isNintendoBrandName(name)) return "nintendo";
   return null;
 }
 

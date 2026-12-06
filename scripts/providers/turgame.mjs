@@ -8,6 +8,7 @@ const CATEGORY_PAGES = [
   { brand: "playstation", url: "https://www.turgame.com/playstation-gift-cards/" },
   { brand: "xbox", url: "https://www.turgame.com/xbox-live-gift-cards/" },
   { brand: "steam", url: "https://www.turgame.com/steam-gift-cards/" },
+  { brand: "nintendo", url: "https://www.turgame.com/nintendo/" },
 ];
 
 const CUR_TO_COUNTRY = {
@@ -17,6 +18,10 @@ const CUR_TO_COUNTRY = {
   SAR: "SA",
   AED: "AE",
   GBP: "GB",
+  CAD: "CA",
+  AUD: "AU",
+  CHF: "CH",
+  NZD: "NZ",
   BRL: "BR",
   HKD: "HK",
   TWD: "TW",
@@ -91,7 +96,7 @@ function parseFaceAndCountry(title, defaultBrand) {
   // 排除区间卡（例如 100-2000 TL）
   if (/\d+\s*[-–]\s*\d+/.test(s)) return null;
 
-  const fvM = s.match(/\b(\d+(?:[.,]\d+)?)\s*(TL|TRY|USD|EUR|GBP|INR|SAR|AED|BRL|HKD|TWD|KRW|JPY|MYR|THB|IDR|PHP|VND|SGD|PLN|ZAR|MXN|ARS|CLP|COP|PEN|UAH|KWD|QAR)\b/i);
+  const fvM = s.match(/\b(\d+(?:[.,]\d+)?)\s*(TL|TRY|USD|EUR|GBP|CAD|AUD|CHF|NZD|INR|SAR|AED|BRL|HKD|TWD|KRW|JPY|MYR|THB|IDR|PHP|VND|SGD|PLN|ZAR|MXN|ARS|CLP|COP|PEN|UAH|KWD|QAR)\b/i);
   if (!fvM) return null;
 
   const faceValue = Number(fvM[1].replace(",", "."));
