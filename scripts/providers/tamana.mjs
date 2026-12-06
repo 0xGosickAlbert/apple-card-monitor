@@ -1,9 +1,11 @@
 import { detectBrandSeries, fetchJson, isExcludedCountry, mapLimit, normalizeCountry, roundNum, sleep } from "../utils.mjs";
 
 const SITE_ID = "tamana";
-const SITE_NAME = "Tamana";
+const SITE_NAME = "Statero";
 const BASE_URL = "https://tamana-api.bamboocardportal.com/api/app/brands";
-const USDT_MULTIPLIER = 1.04; // Tamana 前端结账使用 USDT，固定乘以 rp = 1.04 系数
+const USDT_MULTIPLIER = 1.04; // Statero（原 Tamana）前端结账使用 USDT，固定乘以 rp = 1.04 系数
+const ITEM_EXCLUDED_RE =
+  /\b(online|membership|subscription|family|individual|expansion|pack|pass|plus|game\s*pass|gamepass|ea\s*play|gold|ultimate|core|essential|dlc|bundle|edition|\d+\s*(?:m|mo|month|months|day|days|week|weeks|year|years|yr))\b/i;
 
 /**
  * 采集 Tamana 全量 Apple / PlayStation / Xbox 礼品卡报价
@@ -45,6 +47,7 @@ export async function collectTamana() {
 
         const brandCurrency = String(detail?.currencyCode || brandItem.currencyCode || "").toUpperCase();
         for (const p of products) {
+          if (p.name && ITEM_EXCLUDED_RE.test(p.name)) continue;
           const rate = Number(p.defaultCurrencyRate) || 1; // 1 USD = rate * p.currencyCode
           const minFV = Number(p.minFaceValue);
           const maxFV = Number(p.maxFaceValue);
@@ -115,7 +118,7 @@ export async function collectTamana() {
           }
         }
       } catch (err) {
-        console.warn(`[Tamana] 品牌 ${brandItem.name} 详情拉取失败: ${err.message}`);
+        console.warn(`[Statero] 品牌 ${brandItem.name} 详情拉取失败: ${err.message}`);
       }
     },
     220

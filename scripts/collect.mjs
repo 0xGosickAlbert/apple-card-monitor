@@ -20,7 +20,7 @@ import { collectOyunfor } from "./providers/oyunfor.mjs";
 import { collectJbHiFi } from "./providers/jbhifi.mjs";
 
 const ALL_SITES = [
-  { id: "tamana", name: "Tamana", mode: "api", paymentType: "crypto" },
+  { id: "tamana", name: "Statero", mode: "api", paymentType: "crypto" },
   { id: "cryptorefills", name: "CryptoRefills", mode: "api", paymentType: "crypto" },
   { id: "coinsbee", name: "Coinsbee", mode: "api", paymentType: "crypto" },
   { id: "tokenstore", name: "Tokenstore", mode: "ssr", paymentType: "crypto" },

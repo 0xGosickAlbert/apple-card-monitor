@@ -488,13 +488,10 @@ export function isNintendoBrandName(name) {
   if (!name) return false;
   const s = String(name).trim();
   const excluded =
-    /\b(online|membership|subscription|family|individual|expansion|pack|pass|plus|console|oled|lite|joy[- ]?con|controller|amiibo|dock|charger|cable|case|edition|bundle|dlc|season|demo|beta|soundtrack|points|coins|vbucks|v-bucks|skins|random|mystery|\d+\s*(?:month|months|day|days|week|weeks|year|years|mo|yr)|aylık)\b/i;
+    /\b(online|membership|subscription|family|individual|expansion|pack|pass|plus|games?|pokemon|pokémon|mario|zelda|splatoon|kirby|console|oled|lite|joy[- ]?con|controller|amiibo|dock|charger|cable|case|edition|bundle|dlc|season|demo|beta|soundtrack|points|coins|vbucks|v-bucks|skins|random|mystery|\d+\s*(?:m|mo|month|months|day|days|week|weeks|year|years|yr)|aylık)\b/i;
   if (excluded.test(s)) return false;
-  if (/^nintendo(?:\s+eshop)?$/i.test(s)) return true;
-  if (/\bnintendo\s+(?:eshop(?:\s+(?:gift\s*)?card)?|gift\s*card|store\s*(?:gift\s*)?card|wallet|voucher|top[- ]?up|balance|prepaid\s*card)\b/i.test(s)) {
-    return true;
-  }
-  return /^nintendo(?:\s+(?:[a-z]{2}|usa|uk|europe|global|united\s+states|united\s+kingdom|japan|canada|australia|germany|france|spain|italy|netherlands|switzerland|poland|brazil|mexico|hong\s+kong|korea|south\s+africa|new\s+zealand|sweden|norway|denmark|belgium|austria|portugal|ireland|finland))?\s+(?:eshop|gift\s*card|card|wallet|voucher|top[- ]?up|balance|credit|usd|eur|gbp|jpy|cad|aud|chf|pln|brl|mxn|hkd|krw|zar|nzd|sek|nok|dkk|\d+)\b/i.test(s);
+  return /^nintendo\b/i.test(s) ||
+    /\bnintendo\s+(?:eshop(?:\s+(?:gift\s*)?card)?|gift\s*card|store\s*(?:gift\s*)?card|wallet|voucher|top[- ]?up|balance|prepaid\s*card)\b/i.test(s);
 }
 
 /**
