@@ -1857,7 +1857,7 @@
               <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
             </summary>
             <p class="surface-meta" style="margin:8px 0 0;">
-              导出为 <code>.xlsx</code> 时严格只修改「售价」与「库存」两列，其余 24 列（SKU、商品ID、管家SKUID 等）原封不动。基准站优先级：<strong>Statero → Bitrefill → Kryptomate → Tokenstore</strong>；4 站均无此规格或无货时自动将库存置为 <strong>0</strong>；利润系数自动沿用你在网页上为各国设置的系数。
+              导出为闲管家「批量导入编辑商品」专用 <code>.xlsx</code>，严格只修改「价格(元)」与「库存(件)」两列，其余 14 列（表头、商品ID、管家SKU ID、商品描述、注意事项等）原封不动。基准站优先级：<strong>Statero → Bitrefill → Kryptomate → Tokenstore</strong>；4 站均无此规格或无货时自动将库存置为 <strong>0</strong>（价格保留原值）；利润系数自动沿用你在网页上为各国设置的系数。
             </p>
             <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
               <button type="button" class="btn btn-primary" onclick="exportMergedXlsx()">
@@ -3717,7 +3717,7 @@
       kryptomate: "Kryptomate",
       tokenstore: "Tokenstore",
     };
-    const EXPORT_TEMPLATE_STORAGE_KEY = "monitor_export_template_v1";
+    const EXPORT_TEMPLATE_STORAGE_KEY = "monitor_export_template_v2";
     let defaultExportTemplate = null;
     let customExportTemplateMemory = null;
     let exportToastTimer = null;
@@ -3782,6 +3782,27 @@
       return null;
     }
 
+    function resolveExportColumns(headers = []) {
+      const idx = (names, fallback) => {
+        for (const n of names) {
+          const i = headers.indexOf(n);
+          if (i >= 0) return i;
+        }
+        return fallback;
+      };
+      const isXgjBatchEdit =
+        headers.includes("管家SKU ID") &&
+        headers.includes("价格(元)") &&
+        headers.includes("库存(件)");
+      const shopCol = idx(["闲鱼店铺"], isXgjBatchEdit ? 0 : 14);
+      const titleCol = idx(["商品标题"], isXgjBatchEdit ? 6 : 1);
+      const specCol = idx(["规格属性"], isXgjBatchEdit ? 8 : 3);
+      const priceCol = idx(["价格(元)", "售价"], isXgjBatchEdit ? 13 : 11);
+      const stockCol = idx(["库存(件)", "库存"], isXgjBatchEdit ? 14 : 12);
+      const noteCol = headers.findIndex((h) => /^注意事项/.test(String(h || "").trim()));
+      return { isXgjBatchEdit, shopCol, titleCol, specCol, priceCol, stockCol, noteCol };
+    }
+
     function updateExportTemplateStatus() {
       const tipEl = document.getElementById("exportTemplateStatusTip");
       const resetBtn = document.getElementById("btnResetExportTemplate");
@@ -3795,10 +3816,11 @@
         tipEl.textContent = "未加载到模板，请点击上传 .xlsx/.csv";
         return;
       }
-      const shops = [...new Set(tpl.rows.map((r) => (r[14] || "").trim()).filter(Boolean))];
+      const cols = resolveExportColumns(tpl.headers || []);
+      const shops = [...new Set(tpl.rows.map((r) => String(r[cols.shopCol] || "").trim()).filter(Boolean))];
       const sourceLabel = customTpl
         ? `自定义模板（${(customTpl.sourceFiles || ["本地上传"]).join(" + ")}）`
-        : `内置默认模板（${(tpl.sourceFiles || ["即刻.xlsx", "可立.xlsx"]).join(" + ")}）`;
+        : `内置官方批量编辑模板`;
       tipEl.textContent = `${sourceLabel} · 共 ${tpl.rows.length} 条 SKU${shops.length ? `（${shops.join(" / ")}）` : ""}`;
     }
 
@@ -3862,11 +3884,25 @@
     function parseExportSkuMeta(title, specText) {
       const brand = detectBrandFromTitle(title);
       const country = detectCountryFromTitle(title);
+      const rawTitle = String(title || "").trim();
       const rawSpec = String(specText || "").trim();
+
+      // 空规格或非礼品卡/占位/会员订阅行，一律视为占位行原样保留不改价、不改库存
+      if (
+        !rawSpec ||
+        /代购|拍错|不可定制|定制面值|手慢无|不是尼日利亚/i.test(rawTitle + " " + rawSpec)
+      ) {
+        return { brand, country, faceValue: null, currencyHint: null, isPlaceholder: true };
+      }
+
       const colonIdx = rawSpec.search(/[:：]/);
       const valPart = colonIdx >= 0 ? rawSpec.slice(colonIdx + 1).trim() : rawSpec;
       // 剥离括号内发货说明（如 (2分钟发货)、（3分钟发货）），防止其中数字被误解析为面值
       const cleaned = valPart.replace(/[（(][^）)]*[）)]/g, "").trim();
+
+      if (/个月|会员|ultimate|essential|premium|\bnso\b|\bxgp\b|game\s*pass/i.test(cleaned)) {
+        return { brand, country, faceValue: null, currencyHint: null, isPlaceholder: true };
+      }
 
       const numMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*(万|[wW])?/);
       if (!numMatch) {
@@ -3937,11 +3973,8 @@
     function buildUpdatedExportData(template) {
       const headers = template.headers || [];
       const rows = template.rows || [];
-      const titleCol = headers.indexOf("商品标题") >= 0 ? headers.indexOf("商品标题") : 1;
-      const specCol = headers.indexOf("规格属性") >= 0 ? headers.indexOf("规格属性") : 3;
-      const priceCol = headers.indexOf("售价") >= 0 ? headers.indexOf("售价") : 11;
-      const stockCol = headers.indexOf("库存") >= 0 ? headers.indexOf("库存") : 12;
-      const shopCol = headers.indexOf("闲鱼店铺") >= 0 ? headers.indexOf("闲鱼店铺") : 14;
+      const cols = resolveExportColumns(headers);
+      const { titleCol, specCol, priceCol, stockCol, shopCol, noteCol, isXgjBatchEdit } = cols;
 
       const allOffers = getAllOffers();
       const offersByBrandCountry = new Map();
@@ -4013,9 +4046,21 @@
         return nextRow;
       });
 
+      const fallbackEditable = isXgjBatchEdit ? [6, 7, 12, 13, 14] : [];
+      const shell =
+        template.ooxmlShell ||
+        (isXgjBatchEdit && defaultExportTemplate?.ooxmlShell ? defaultExportTemplate.ooxmlShell : null);
+
       return {
         sheetName: template.sheetName || "Sheet1",
-        numericCols: Array.isArray(template.numericCols) ? template.numericCols : [stockCol, stockCol + 1],
+        numericCols: Array.isArray(template.numericCols)
+          ? template.numericCols
+          : isXgjBatchEdit
+            ? [stockCol]
+            : [stockCol, stockCol + 1],
+        editableCols: Array.isArray(template.editableCols) ? template.editableCols : fallbackEditable,
+        noteCol: Number.isInteger(template.noteCol) ? template.noteCol : noteCol,
+        ooxmlShell: shell,
         headers: headers.slice(),
         rows: updatedRows,
         stats: {
@@ -4031,7 +4076,7 @@
       };
     }
 
-    /* ----- 纯前端零依赖原生 OOXML (.xlsx) + ZIP Store 生成器 ----- */
+    /* ----- 纯前端零依赖原生 OOXML (.xlsx) + ZIP 生成器（支持 Deflate 压缩） ----- */
     const XLSX_CRC32_TABLE = (() => {
       const table = new Uint32Array(256);
       for (let i = 0; i < 256; i++) {
@@ -4073,7 +4118,19 @@
       return out;
     }
 
-    function buildZipStoreUint8Array(entries) {
+    async function deflateRawBytes(rawBytes) {
+      if (typeof CompressionStream === "undefined") return null;
+      try {
+        const cs = new CompressionStream("deflate-raw");
+        const stream = new Blob([rawBytes]).stream().pipeThrough(cs);
+        const buf = await new Response(stream).arrayBuffer();
+        return new Uint8Array(buf);
+      } catch {
+        return null;
+      }
+    }
+
+    async function buildZipUint8Array(entries) {
       const enc = new TextEncoder();
       const localParts = [];
       const centralParts = [];
@@ -4085,25 +4142,29 @@
 
       for (const entry of entries) {
         const nameBytes = enc.encode(entry.name);
-        const dataBytes = typeof entry.data === "string" ? enc.encode(entry.data) : entry.data;
-        const crc = calcCrc32(dataBytes);
+        const rawBytes = typeof entry.data === "string" ? enc.encode(entry.data) : entry.data;
+        const crc = calcCrc32(rawBytes);
+        const deflated = await deflateRawBytes(rawBytes);
+        const useDeflate = deflated && deflated.length < rawBytes.length;
+        const payload = useDeflate ? deflated : rawBytes;
+        const method = useDeflate ? 8 : 0;
 
         const localHeader = new Uint8Array(30 + nameBytes.length);
         const lv = new DataView(localHeader.buffer);
         lv.setUint32(0, 0x04034b50, true);
         lv.setUint16(4, 20, true);
         lv.setUint16(6, 0x0800, true);
-        lv.setUint16(8, 0, true);
+        lv.setUint16(8, method, true);
         lv.setUint16(10, dosTime, true);
         lv.setUint16(12, dosDate, true);
         lv.setUint32(14, crc, true);
-        lv.setUint32(18, dataBytes.length, true);
-        lv.setUint32(22, dataBytes.length, true);
+        lv.setUint32(18, payload.length, true);
+        lv.setUint32(22, rawBytes.length, true);
         lv.setUint16(26, nameBytes.length, true);
         lv.setUint16(28, 0, true);
         localHeader.set(nameBytes, 30);
 
-        localParts.push(localHeader, dataBytes);
+        localParts.push(localHeader, payload);
 
         const centralHeader = new Uint8Array(46 + nameBytes.length);
         const cv = new DataView(centralHeader.buffer);
@@ -4111,12 +4172,12 @@
         cv.setUint16(4, 20, true);
         cv.setUint16(6, 20, true);
         cv.setUint16(8, 0x0800, true);
-        cv.setUint16(10, 0, true);
+        cv.setUint16(10, method, true);
         cv.setUint16(12, dosTime, true);
         cv.setUint16(14, dosDate, true);
         cv.setUint32(16, crc, true);
-        cv.setUint32(20, dataBytes.length, true);
-        cv.setUint32(24, dataBytes.length, true);
+        cv.setUint32(20, payload.length, true);
+        cv.setUint32(24, rawBytes.length, true);
         cv.setUint16(28, nameBytes.length, true);
         cv.setUint16(30, 0, true);
         cv.setUint16(32, 0, true);
@@ -4127,7 +4188,7 @@
         centralHeader.set(nameBytes, 46);
         centralParts.push(centralHeader);
 
-        offset += localHeader.length + dataBytes.length;
+        offset += localHeader.length + payload.length;
       }
 
       const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
@@ -4151,22 +4212,40 @@
       return out;
     }
 
-    function generateXlsxUint8Array(sheetName, headers, rows, numericCols = [12, 13]) {
+    async function generateXlsxBytes(exportData) {
+      const {
+        sheetName = "Sheet1",
+        headers = [],
+        rows = [],
+        numericCols = [14],
+        editableCols = [],
+        noteCol = -1,
+        ooxmlShell = null,
+      } = exportData;
+
       const numericSet = new Set(numericCols);
+      const editableSet = new Set(editableCols);
+      const useOfficialShell = Boolean(ooxmlShell && ooxmlShell.sheetPrefix && ooxmlShell.staticFiles);
       const safeSheetName = escapeXmlText(sheetName || "Sheet1");
       const totalCols = headers.length;
       const colLetters = headers.map((_, idx) => colIndexToLetters(idx));
 
-      const makeInlineCell = (ref, val) => {
+      const makeInlineCell = (ref, val, styleIdx = "") => {
         const s = String(val ?? "");
         const escaped = escapeXmlText(s);
-        const spaceAttr = /^\s|\s$|\n/.test(s) ? ' xml:space="preserve"' : "";
-        return `<c r="${ref}" t="inlineStr"><is><t${spaceAttr}>${escaped}</t></is></c>`;
+        const styleAttr = styleIdx ? ` s="${styleIdx}"` : "";
+        const spaceAttr = /^\s|\s$/.test(s) ? ' xml:space="preserve"' : "";
+        return `<c r="${ref}"${styleAttr} t="inlineStr"><is><t${spaceAttr}>${escaped}</t></is></c>`;
       };
 
       const xmlRows = [];
-      // 第 1 行表头（全部 inlineStr，与闲鱼管家原生格式完全一致）
-      const headerCells = headers.map((h, cIdx) => makeInlineCell(`${colLetters[cIdx]}1`, h)).join("");
+      // 第 1 行表头（与闲管家官方批量编辑表逐字符一致）
+      const headerCells = headers
+        .map((h, cIdx) => {
+          const styleIdx = useOfficialShell && cIdx === noteCol ? "1" : "";
+          return makeInlineCell(`${colLetters[cIdx]}1`, h, styleIdx);
+        })
+        .join("");
       xmlRows.push(`<row r="1">${headerCells}</row>`);
 
       // 数据行
@@ -4177,13 +4256,30 @@
         for (let cIdx = 0; cIdx < totalCols; cIdx++) {
           const val = row[cIdx] ?? "";
           const ref = `${colLetters[cIdx]}${rowNum}`;
+          if (useOfficialShell && cIdx === noteCol) {
+            if (String(val) !== "") {
+              cells.push(makeInlineCell(ref, val, "1"));
+            }
+            continue;
+          }
+          const styleIdx = useOfficialShell && editableSet.has(cIdx) ? "2" : "";
           if (numericSet.has(cIdx) && /^-?\d+(?:\.\d+)?$/.test(String(val).trim())) {
-            cells.push(`<c r="${ref}"><v>${String(val).trim()}</v></c>`);
+            const styleAttr = styleIdx ? ` s="${styleIdx}"` : "";
+            cells.push(`<c r="${ref}"${styleAttr}><v>${String(val).trim()}</v></c>`);
           } else {
-            cells.push(makeInlineCell(ref, val));
+            cells.push(makeInlineCell(ref, val, styleIdx));
           }
         }
         xmlRows.push(`<row r="${rowNum}">${cells.join("")}</row>`);
+      }
+
+      if (useOfficialShell) {
+        const sheetXml = `${ooxmlShell.sheetPrefix}<sheetData>${xmlRows.join("")}</sheetData>${ooxmlShell.sheetSuffix}`;
+        const entries = [{ name: "xl/worksheets/sheet1.xml", data: sheetXml }];
+        for (const [name, content] of Object.entries(ooxmlShell.staticFiles)) {
+          entries.push({ name, data: content });
+        }
+        return await buildZipUint8Array(entries);
       }
 
       const sheetXml =
@@ -4232,7 +4328,7 @@
         `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
         `</Types>`;
 
-      return buildZipStoreUint8Array([
+      return await buildZipUint8Array([
         { name: "[Content_Types].xml", data: contentTypesXml },
         { name: "_rels/.rels", data: rootRelsXml },
         { name: "xl/workbook.xml", data: workbookXml },
@@ -4303,11 +4399,11 @@
 
       try {
         const result = buildUpdatedExportData(tpl);
-        const bytes = generateXlsxUint8Array(result.sheetName, result.headers, result.rows, result.numericCols);
+        const bytes = await generateXlsxBytes(result);
         const now = new Date();
         const pad = (n) => String(n).padStart(2, "0");
         const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
-        const filename = `闲鱼实时改价合并_${stamp}.xlsx`;
+        const filename = `闲管家批量改价_${stamp}.xlsx`;
 
         const blob = new Blob([bytes], {
           type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -4534,14 +4630,18 @@
           sourceFiles.push(f.name);
         }
 
-        const stockCol = mergedHeaders.indexOf("库存");
+        const cols = resolveExportColumns(mergedHeaders);
         const salesCol = mergedHeaders.indexOf("销量");
-        const numericCols = [stockCol, salesCol].filter((i) => i >= 0);
+        const numericCols = cols.isXgjBatchEdit
+          ? [cols.stockCol]
+          : [cols.stockCol, salesCol].filter((i) => i >= 0);
 
         const nextTemplate = {
           sheetName,
           sourceFiles,
-          numericCols: numericCols.length ? numericCols : [12, 13],
+          numericCols: numericCols.length ? numericCols : [cols.stockCol],
+          editableCols: cols.isXgjBatchEdit ? [6, 7, 12, 13, 14] : [],
+          noteCol: cols.noteCol,
           headers: mergedHeaders,
           rows: mergedRows,
         };
