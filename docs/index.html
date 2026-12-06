@@ -1381,6 +1381,69 @@
       padding: 12px 14px;
     }
 
+    details.tool-drawer.tool-drawer-wide {
+      grid-column: 1 / -1;
+    }
+
+    .export-summary-box {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      font-size: 0.8125rem;
+      color: var(--ink-secondary);
+      line-height: 1.55;
+    }
+
+    .export-summary-box strong {
+      color: var(--ink-primary);
+    }
+
+    .export-zero-list {
+      margin: 6px 0 0;
+      padding-left: 18px;
+      max-height: 140px;
+      overflow-y: auto;
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+    }
+
+    .export-toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 999;
+      max-width: min(440px, calc(100vw - 24px));
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+      color: var(--ink-primary);
+      font-size: 0.8125rem;
+      line-height: 1.55;
+      display: none;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
+    .export-toast.show {
+      display: flex;
+      animation: riseIn 180ms var(--ease-out) both;
+    }
+
+    .export-toast-close {
+      background: none;
+      border: none;
+      color: var(--ink-muted);
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 1rem;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+
     details.tool-drawer summary {
       font-size: 0.875rem;
       font-weight: 600;
@@ -1569,6 +1632,10 @@
         <button id="btnRefresh" class="btn" type="button" onclick="refreshData(false)" title="立即拉取最新行情数据">
           <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"></path><path d="M21 3v5h-5"></path></svg>
           <span id="btnRefreshText">刷新</span>
+        </button>
+        <button id="btnExportXlsx" class="btn" type="button" onclick="exportMergedXlsx()" title="按实时监控价格一键导出合并后的闲鱼表格（仅更新售价与库存列）">
+          <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>
+          <span id="btnExportXlsxText">导出表格</span>
         </button>
         <button id="btnCollect" class="btn btn-primary" type="button" onclick="triggerCloudCollect()" title="触发 GitHub Actions 立即重新采集全网最新价格">
           <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"></path></svg>
@@ -1784,6 +1851,29 @@
         <div class="pipeline-groups" id="statusGrid"></div>
 
         <div class="tools-stack">
+          <details class="tool-drawer tool-drawer-wide" id="exportTemplateDrawer">
+            <summary>
+              <span>闲鱼改价导出模板（默认合并 即刻 + 可立）</span>
+              <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
+            </summary>
+            <p class="surface-meta" style="margin:8px 0 0;">
+              导出为 <code>.xlsx</code> 时严格只修改「售价」与「库存」两列，其余 24 列（SKU、商品ID、管家SKUID 等）原封不动。基准站优先级：<strong>Statero → Bitrefill → Kryptomate → Tokenstore</strong>；4 站均无此规格或无货时自动将库存置为 <strong>0</strong>；利润系数自动沿用你在网页上为各国设置的系数。
+            </p>
+            <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn btn-primary" onclick="exportMergedXlsx()">
+                <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>
+                一键导出 .xlsx
+              </button>
+              <label class="btn" style="cursor:pointer;">
+                <input type="file" id="exportTemplateFileInput" accept=".xlsx,.csv" multiple style="display:none;" onchange="handleExportTemplateUpload(this)" />
+                上传替换表格（可多选合并）
+              </label>
+              <button type="button" class="btn" id="btnResetExportTemplate" onclick="resetExportTemplate()" style="display:none;">恢复默认合并模板</button>
+              <span class="surface-meta num" id="exportTemplateStatusTip">正在加载内置合并模板...</span>
+            </div>
+            <div id="exportLastSummary" class="export-summary-box" style="display:none;"></div>
+          </details>
+
           <details class="tool-drawer">
             <summary>
               <span>本地手动覆盖 / 导入浏览器采集 JSON</span>
@@ -1817,6 +1907,8 @@
       </section>
     </div>
   </main>
+
+  <div id="exportToast" class="export-toast" role="status" aria-live="polite"></div>
 
   <script>
     /* =====================================================================
@@ -3615,6 +3707,864 @@
       }
     }
 
+    /* =====================================================================
+       一键导出合并闲鱼表格（.xlsx）— 严格仅修改「售价」与「库存」两列
+       ===================================================================== */
+    const EXPORT_SITE_PRIORITY = ["tamana", "bitrefill", "kryptomate", "tokenstore"];
+    const EXPORT_SITE_LABELS = {
+      tamana: "Statero",
+      bitrefill: "Bitrefill",
+      kryptomate: "Kryptomate",
+      tokenstore: "Tokenstore",
+    };
+    const EXPORT_TEMPLATE_STORAGE_KEY = "monitor_export_template_v1";
+    let defaultExportTemplate = null;
+    let customExportTemplateMemory = null;
+    let exportToastTimer = null;
+
+    const COUNTRY_NAME_ALIASES = [
+      ["印度尼西亚", "ID"], ["印尼", "ID"], ["indonesia", "ID"],
+      ["阿联酋", "AE"], ["阿拉伯联合酋长国", "AE"], ["uae", "AE"],
+      ["沙特阿拉伯", "SA"], ["沙特", "SA"],
+      ["澳大利亚", "AU"], ["澳洲", "AU"],
+      ["新西兰", "NZ"], ["加拿大", "CA"], ["墨西哥", "MX"],
+      ["美国", "US"], ["英国", "GB"], ["荷兰", "NL"], ["德国", "DE"],
+      ["法国", "FR"], ["意大利", "IT"], ["西班牙", "ES"], ["葡萄牙", "PT"],
+      ["奥地利", "AT"], ["比利时", "BE"], ["爱尔兰", "IE"], ["波兰", "PL"],
+      ["俄罗斯", "RU"], ["巴西", "BR"], ["日本", "JP"], ["韩国", "KR"],
+      ["土耳其", "TR"], ["新加坡", "SG"], ["中国香港", "HK"], ["香港", "HK"],
+      ["中国台湾", "TW"], ["台湾", "TW"], ["印度", "IN"], ["瑞士", "CH"],
+      ["瑞典", "SE"], ["挪威", "NO"], ["丹麦", "DK"], ["芬兰", "FI"],
+      ["南非", "ZA"], ["希腊", "GR"], ["捷克", "CZ"], ["罗马尼亚", "RO"],
+      ["匈牙利", "HU"], ["智利", "CL"], ["哥伦比亚", "CO"], ["秘鲁", "PE"],
+      ["阿根廷", "AR"], ["马来西亚", "MY"], ["泰国", "TH"], ["菲律宾", "PH"],
+      ["越南", "VN"], ["尼日利亚", "NG"], ["埃及", "EG"], ["以色列", "IL"],
+      ["卡塔尔", "QA"], ["科威特", "KW"],
+    ];
+
+    const SPEC_CURRENCY_HINTS = [
+      ["欧元", "EUR"], ["英镑", "GBP"], ["卢布", "RUB"], ["兹罗提", "PLN"],
+      ["雷亚尔", "BRL"], ["迪拉姆", "AED"], ["印尼盾", "IDR"], ["比索", "MXN"],
+      ["美元", "USD"], ["美金", "USD"], ["日元", "JPY"], ["里拉", "TRY"],
+      ["澳元", "AUD"], ["加元", "CAD"], ["港币", "HKD"], ["港元", "HKD"],
+      ["台币", "TWD"], ["新台币", "TWD"], ["卢比", "INR"], ["新元", "SGD"],
+      ["韩元", "KRW"], ["瑞郎", "CHF"], ["克朗", "SEK"], ["兰特", "ZAR"],
+      ["里亚尔", "SAR"], ["马币", "MYR"], ["泰铢", "THB"], ["林吉特", "MYR"],
+    ];
+
+    function getSavedCustomExportTemplate() {
+      if (customExportTemplateMemory) return customExportTemplateMemory;
+      try {
+        const raw = localStorage.getItem(EXPORT_TEMPLATE_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.headers) && Array.isArray(parsed.rows)) {
+          return parsed;
+        }
+      } catch {}
+      return null;
+    }
+
+    function getActiveExportTemplate() {
+      return getSavedCustomExportTemplate() || defaultExportTemplate;
+    }
+
+    async function fetchDefaultExportTemplate() {
+      try {
+        const res = await fetch(`./data/export-template.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data && Array.isArray(data.headers) && Array.isArray(data.rows)) {
+          defaultExportTemplate = data;
+          return data;
+        }
+      } catch {}
+      return null;
+    }
+
+    function updateExportTemplateStatus() {
+      const tipEl = document.getElementById("exportTemplateStatusTip");
+      const resetBtn = document.getElementById("btnResetExportTemplate");
+      const customTpl = getSavedCustomExportTemplate();
+      const tpl = customTpl || defaultExportTemplate;
+      if (resetBtn) {
+        resetBtn.style.display = customTpl ? "inline-flex" : "none";
+      }
+      if (!tipEl) return;
+      if (!tpl) {
+        tipEl.textContent = "未加载到模板，请点击上传 .xlsx/.csv";
+        return;
+      }
+      const shops = [...new Set(tpl.rows.map((r) => (r[14] || "").trim()).filter(Boolean))];
+      const sourceLabel = customTpl
+        ? `自定义模板（${(customTpl.sourceFiles || ["本地上传"]).join(" + ")}）`
+        : `内置默认模板（${(tpl.sourceFiles || ["即刻.xlsx", "可立.xlsx"]).join(" + ")}）`;
+      tipEl.textContent = `${sourceLabel} · 共 ${tpl.rows.length} 条 SKU${shops.length ? `（${shops.join(" / ")}）` : ""}`;
+    }
+
+    function detectBrandFromTitle(title) {
+      const t = String(title || "").toLowerCase();
+      if (/playstation|\bpsn\b|索尼/.test(t)) return "playstation";
+      if (/\bxbox\b|微软/.test(t)) return "xbox";
+      if (/\bsteam\b|蒸汽/.test(t)) return "steam";
+      if (/nintendo|任天堂|eshop|\bswitch\b/.test(t)) return "nintendo";
+      if (/\buber\b|优步/.test(t)) return "uber";
+      if (/roblox|罗布乐思/.test(t)) return "roblox";
+      if (/blizzard|暴雪|战网|battle\.net/.test(t)) return "blizzard";
+      return "apple";
+    }
+
+    function detectCountryFromTitle(title) {
+      const rawTitle = String(title || "");
+      const knownCountries = new Set(Object.keys(appData?.countries || {}));
+      for (const [, cc] of COUNTRY_NAME_ALIASES) knownCountries.add(cc);
+
+      // 1. 优先从【...】或 [...] 标签提取两位大写国家代码
+      const brackets = [...rawTitle.matchAll(/[【\[]([^】\]]+)[】\]]/g)].map((m) => m[1]);
+      const checkIsoInText = (txt) => {
+        const matches = txt.match(/[A-Z]{2}/g) || [];
+        for (const rawCode of matches) {
+          const code = rawCode === "UK" ? "GB" : rawCode;
+          if (knownCountries.has(code)) return code;
+        }
+        return null;
+      };
+      for (const b of brackets) {
+        const hit = checkIsoInText(b);
+        if (hit) return hit;
+      }
+
+      // 2. 按中英文国家名称与别名匹配（优先括号内，再全文；长词优先）
+      const namePairs = [...COUNTRY_NAME_ALIASES];
+      for (const [code, meta] of Object.entries(appData?.countries || {})) {
+        if (meta?.name) namePairs.push([meta.name, code]);
+        if (meta?.en) namePairs.push([meta.en, code]);
+      }
+      namePairs.sort((a, b) => b[0].length - a[0].length);
+
+      const searchTargets = [...brackets, rawTitle];
+      for (const seg of searchTargets) {
+        const lowerSeg = seg.toLowerCase();
+        for (const [kw, cc] of namePairs) {
+          if (kw && lowerSeg.includes(kw.toLowerCase())) return cc;
+        }
+      }
+
+      // 3. 兜底匹配全文独立两位大写代码
+      const fallback = rawTitle.match(/(?<![A-Za-z])[A-Z]{2}(?![A-Za-z])/g) || [];
+      for (const rawCode of fallback) {
+        const code = rawCode === "UK" ? "GB" : rawCode;
+        if (knownCountries.has(code)) return code;
+      }
+      return null;
+    }
+
+    function parseExportSkuMeta(title, specText) {
+      const brand = detectBrandFromTitle(title);
+      const country = detectCountryFromTitle(title);
+      const rawSpec = String(specText || "").trim();
+      const colonIdx = rawSpec.search(/[:：]/);
+      const valPart = colonIdx >= 0 ? rawSpec.slice(colonIdx + 1).trim() : rawSpec;
+      // 剥离括号内发货说明（如 (2分钟发货)、（3分钟发货）），防止其中数字被误解析为面值
+      const cleaned = valPart.replace(/[（(][^）)]*[）)]/g, "").trim();
+
+      const numMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*(万|[wW])?/);
+      if (!numMatch) {
+        return { brand, country, faceValue: null, currencyHint: null, isPlaceholder: true };
+      }
+
+      let faceValue = Number(numMatch[1]);
+      if (numMatch[2]) {
+        faceValue *= 10000;
+      }
+      let currencyHint = null;
+      for (const [kw, cur] of SPEC_CURRENCY_HINTS) {
+        if (cleaned.includes(kw)) {
+          currencyHint = cur;
+          break;
+        }
+      }
+      return {
+        brand,
+        country,
+        faceValue: Number.isFinite(faceValue) && faceValue > 0 ? faceValue : null,
+        currencyHint,
+        isPlaceholder: !(Number.isFinite(faceValue) && faceValue > 0),
+      };
+    }
+
+    function pickExportOffer(offersByBrandCountry, brand, country, faceValue, currencyHint) {
+      if (!brand || !country || !(faceValue > 0)) return null;
+      const pool = offersByBrandCountry.get(`${brand}:${country}`) || [];
+      if (!pool.length) return null;
+
+      const primaryCur =
+        currencyHint && pool.some((o) => o.currency === currencyHint)
+          ? currencyHint
+          : pickPrimaryCurrency(pool, appData?.countries?.[country]?.currency || "");
+
+      const inStockPool = pool.filter(
+        (o) => (!primaryCur || o.currency === primaryCur) && o.inStock && o.stockCount !== 0
+      );
+      if (!inStockPool.length) return null;
+
+      for (const siteId of EXPORT_SITE_PRIORITY) {
+        const matched = [];
+        for (const o of inStockPool) {
+          if (o.siteId !== siteId) continue;
+          if (o.type === "fixed") {
+            if (Math.abs(o.faceValue - faceValue) < 1e-6 && Number(o.payUsd) > 0) {
+              matched.push({ offer: o, calcPayUsd: Number(o.payUsd), siteId });
+            }
+          } else if (o.type === "range") {
+            if (faceValue >= o.minFaceValue && faceValue <= o.maxFaceValue && Number(o.unitPayUsd) > 0) {
+              const step = o.step || 1;
+              if (step > 1 && Math.abs(((faceValue - o.minFaceValue) / step) - Math.round((faceValue - o.minFaceValue) / step)) >= 1e-4) {
+                continue;
+              }
+              matched.push({ offer: o, calcPayUsd: faceValue * Number(o.unitPayUsd), siteId });
+            }
+          }
+        }
+        if (matched.length) {
+          matched.sort((a, b) => a.calcPayUsd - b.calcPayUsd);
+          return matched[0];
+        }
+      }
+      return null;
+    }
+
+    function buildUpdatedExportData(template) {
+      const headers = template.headers || [];
+      const rows = template.rows || [];
+      const titleCol = headers.indexOf("商品标题") >= 0 ? headers.indexOf("商品标题") : 1;
+      const specCol = headers.indexOf("规格属性") >= 0 ? headers.indexOf("规格属性") : 3;
+      const priceCol = headers.indexOf("售价") >= 0 ? headers.indexOf("售价") : 11;
+      const stockCol = headers.indexOf("库存") >= 0 ? headers.indexOf("库存") : 12;
+      const shopCol = headers.indexOf("闲鱼店铺") >= 0 ? headers.indexOf("闲鱼店铺") : 14;
+
+      const allOffers = getAllOffers();
+      const offersByBrandCountry = new Map();
+      for (const o of allOffers) {
+        const key = `${o.brand || "apple"}:${o.country}`;
+        let arr = offersByBrandCountry.get(key);
+        if (!arr) {
+          arr = [];
+          offersByBrandCountry.set(key, arr);
+        }
+        arr.push(o);
+      }
+
+      const cnyRate = appData?.rateInfo?.rates?.CNY || 7;
+      const siteHits = { tamana: 0, bitrefill: 0, kryptomate: 0, tokenstore: 0 };
+      let updatedCount = 0;
+      let priceChangedCount = 0;
+      let restockedCount = 0;
+      let zeroedCount = 0;
+      let placeholderCount = 0;
+      const zeroedItems = [];
+
+      const updatedRows = rows.map((row) => {
+        const nextRow = row.slice();
+        const title = row[titleCol] ?? "";
+        const spec = row[specCol] ?? "";
+        const meta = parseExportSkuMeta(title, spec);
+
+        if (meta.isPlaceholder) {
+          placeholderCount++;
+          return nextRow;
+        }
+
+        const matched = pickExportOffer(
+          offersByBrandCountry,
+          meta.brand,
+          meta.country,
+          meta.faceValue,
+          meta.currencyHint
+        );
+
+        if (matched) {
+          const marginFactor = getCountryMargin(meta.country, meta.brand);
+          const refDisplayUsd = Number(matched.calcPayUsd.toFixed(2));
+          const newPriceStr = (refDisplayUsd * marginFactor * cnyRate).toFixed(2);
+          if (String(row[priceCol] ?? "") !== newPriceStr) {
+            priceChangedCount++;
+          }
+          nextRow[priceCol] = newPriceStr;
+
+          const origStock = Number(row[stockCol]);
+          if (!Number.isFinite(origStock) || origStock <= 0) {
+            nextRow[stockCol] = "99";
+            restockedCount++;
+          } else {
+            nextRow[stockCol] = String(row[stockCol]);
+          }
+          siteHits[matched.siteId] = (siteHits[matched.siteId] || 0) + 1;
+          updatedCount++;
+        } else {
+          nextRow[stockCol] = "0";
+          zeroedCount++;
+          zeroedItems.push({
+            shop: row[shopCol] || "",
+            country: meta.country || "未知",
+            spec: String(spec).replace(/^[^:：]+[:：]/, ""),
+          });
+        }
+        return nextRow;
+      });
+
+      return {
+        sheetName: template.sheetName || "Sheet1",
+        numericCols: Array.isArray(template.numericCols) ? template.numericCols : [stockCol, stockCol + 1],
+        headers: headers.slice(),
+        rows: updatedRows,
+        stats: {
+          total: rows.length,
+          updatedCount,
+          priceChangedCount,
+          restockedCount,
+          zeroedCount,
+          placeholderCount,
+          siteHits,
+          zeroedItems,
+        },
+      };
+    }
+
+    /* ----- 纯前端零依赖原生 OOXML (.xlsx) + ZIP Store 生成器 ----- */
+    const XLSX_CRC32_TABLE = (() => {
+      const table = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) {
+          c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        }
+        table[i] = c >>> 0;
+      }
+      return table;
+    })();
+
+    function calcCrc32(bytes) {
+      let crc = 0xffffffff;
+      for (let i = 0; i < bytes.length; i++) {
+        crc = XLSX_CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    }
+
+    function escapeXmlText(str) {
+      return String(str ?? "")
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&apos;");
+    }
+
+    function colIndexToLetters(idx) {
+      let n = idx + 1;
+      let out = "";
+      while (n > 0) {
+        const rem = (n - 1) % 26;
+        out = String.fromCharCode(65 + rem) + out;
+        n = Math.floor((n - 1) / 26);
+      }
+      return out;
+    }
+
+    function buildZipStoreUint8Array(entries) {
+      const enc = new TextEncoder();
+      const localParts = [];
+      const centralParts = [];
+      let offset = 0;
+
+      const now = new Date();
+      const dosTime = ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() >> 1) & 0x1f);
+      const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0x0f) << 5) | (now.getDate() & 0x1f);
+
+      for (const entry of entries) {
+        const nameBytes = enc.encode(entry.name);
+        const dataBytes = typeof entry.data === "string" ? enc.encode(entry.data) : entry.data;
+        const crc = calcCrc32(dataBytes);
+
+        const localHeader = new Uint8Array(30 + nameBytes.length);
+        const lv = new DataView(localHeader.buffer);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint16(6, 0x0800, true);
+        lv.setUint16(8, 0, true);
+        lv.setUint16(10, dosTime, true);
+        lv.setUint16(12, dosDate, true);
+        lv.setUint32(14, crc, true);
+        lv.setUint32(18, dataBytes.length, true);
+        lv.setUint32(22, dataBytes.length, true);
+        lv.setUint16(26, nameBytes.length, true);
+        lv.setUint16(28, 0, true);
+        localHeader.set(nameBytes, 30);
+
+        localParts.push(localHeader, dataBytes);
+
+        const centralHeader = new Uint8Array(46 + nameBytes.length);
+        const cv = new DataView(centralHeader.buffer);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint16(8, 0x0800, true);
+        cv.setUint16(10, 0, true);
+        cv.setUint16(12, dosTime, true);
+        cv.setUint16(14, dosDate, true);
+        cv.setUint32(16, crc, true);
+        cv.setUint32(20, dataBytes.length, true);
+        cv.setUint32(24, dataBytes.length, true);
+        cv.setUint16(28, nameBytes.length, true);
+        cv.setUint16(30, 0, true);
+        cv.setUint16(32, 0, true);
+        cv.setUint16(34, 0, true);
+        cv.setUint16(36, 0, true);
+        cv.setUint32(38, 0, true);
+        cv.setUint32(42, offset, true);
+        centralHeader.set(nameBytes, 46);
+        centralParts.push(centralHeader);
+
+        offset += localHeader.length + dataBytes.length;
+      }
+
+      const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+      const eocd = new Uint8Array(22);
+      const ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(4, 0, true);
+      ev.setUint16(6, 0, true);
+      ev.setUint16(8, entries.length, true);
+      ev.setUint16(10, entries.length, true);
+      ev.setUint32(12, centralSize, true);
+      ev.setUint32(16, offset, true);
+      ev.setUint16(20, 0, true);
+
+      const totalLen = offset + centralSize + eocd.length;
+      const out = new Uint8Array(totalLen);
+      let pos = 0;
+      for (const p of localParts) { out.set(p, pos); pos += p.length; }
+      for (const p of centralParts) { out.set(p, pos); pos += p.length; }
+      out.set(eocd, pos);
+      return out;
+    }
+
+    function generateXlsxUint8Array(sheetName, headers, rows, numericCols = [12, 13]) {
+      const numericSet = new Set(numericCols);
+      const safeSheetName = escapeXmlText(sheetName || "Sheet1");
+      const totalCols = headers.length;
+      const colLetters = headers.map((_, idx) => colIndexToLetters(idx));
+
+      const makeInlineCell = (ref, val) => {
+        const s = String(val ?? "");
+        const escaped = escapeXmlText(s);
+        const spaceAttr = /^\s|\s$|\n/.test(s) ? ' xml:space="preserve"' : "";
+        return `<c r="${ref}" t="inlineStr"><is><t${spaceAttr}>${escaped}</t></is></c>`;
+      };
+
+      const xmlRows = [];
+      // 第 1 行表头（全部 inlineStr，与闲鱼管家原生格式完全一致）
+      const headerCells = headers.map((h, cIdx) => makeInlineCell(`${colLetters[cIdx]}1`, h)).join("");
+      xmlRows.push(`<row r="1">${headerCells}</row>`);
+
+      // 数据行
+      for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+        const row = rows[rIdx];
+        const rowNum = rIdx + 2;
+        const cells = [];
+        for (let cIdx = 0; cIdx < totalCols; cIdx++) {
+          const val = row[cIdx] ?? "";
+          const ref = `${colLetters[cIdx]}${rowNum}`;
+          if (numericSet.has(cIdx) && /^-?\d+(?:\.\d+)?$/.test(String(val).trim())) {
+            cells.push(`<c r="${ref}"><v>${String(val).trim()}</v></c>`);
+          } else {
+            cells.push(makeInlineCell(ref, val));
+          }
+        }
+        xmlRows.push(`<row r="${rowNum}">${cells.join("")}</row>`);
+      }
+
+      const sheetXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+        `<cols><col min="${totalCols}" max="${totalCols}" width="120" customWidth="1"/></cols>` +
+        `<sheetData>${xmlRows.join("")}</sheetData>` +
+        `</worksheet>`;
+
+      const workbookXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+        `<sheets><sheet name="${safeSheetName}" sheetId="1" r:id="rId1"/></sheets>` +
+        `</workbook>`;
+
+      const workbookRelsXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
+        `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+        `</Relationships>`;
+
+      const rootRelsXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+        `</Relationships>`;
+
+      const stylesXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+        `<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>` +
+        `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
+        `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
+        `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+        `<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>` +
+        `</styleSheet>`;
+
+      const contentTypesXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+        `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+        `<Default Extension="xml" ContentType="application/xml"/>` +
+        `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+        `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+        `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
+        `</Types>`;
+
+      return buildZipStoreUint8Array([
+        { name: "[Content_Types].xml", data: contentTypesXml },
+        { name: "_rels/.rels", data: rootRelsXml },
+        { name: "xl/workbook.xml", data: workbookXml },
+        { name: "xl/_rels/workbook.xml.rels", data: workbookRelsXml },
+        { name: "xl/styles.xml", data: stylesXml },
+        { name: "xl/worksheets/sheet1.xml", data: sheetXml },
+      ]);
+    }
+
+    function showExportToast(html) {
+      const el = document.getElementById("exportToast");
+      if (!el) return;
+      el.innerHTML = `<div style="flex:1;min-width:0;">${html}</div><button type="button" class="export-toast-close" aria-label="关闭提示" onclick="hideExportToast()">×</button>`;
+      el.classList.add("show");
+      if (exportToastTimer) clearTimeout(exportToastTimer);
+      exportToastTimer = setTimeout(hideExportToast, 9000);
+    }
+
+    function hideExportToast() {
+      const el = document.getElementById("exportToast");
+      if (el) el.classList.remove("show");
+    }
+
+    function renderExportSummary(stats, filename) {
+      const box = document.getElementById("exportLastSummary");
+      const hitParts = EXPORT_SITE_PRIORITY
+        .filter((sid) => stats.siteHits[sid] > 0)
+        .map((sid) => `${EXPORT_SITE_LABELS[sid]} <strong>${stats.siteHits[sid]}</strong>`)
+        .join(" · ");
+
+      const summaryHtml =
+        `<div>已导出 <strong>${escapeHtml(filename)}</strong>（共 <strong>${stats.total}</strong> 条 SKU）</div>` +
+        `<div class="num" style="margin-top:4px;">已同步售价 <strong>${stats.updatedCount}</strong> 条（${hitParts || "无命中"}） · 4站均无货库存置0 <strong>${stats.zeroedCount}</strong> 条 · 保留占位SKU <strong>${stats.placeholderCount}</strong> 条</div>`;
+
+      showExportToast(summaryHtml);
+
+      if (!box) return;
+      let zeroHtml = "";
+      if (stats.zeroedItems.length) {
+        const listItems = stats.zeroedItems
+          .map((it) => `<li>[${escapeHtml(it.shop)}] ${escapeHtml(it.country)} · ${escapeHtml(it.spec)}</li>`)
+          .join("");
+        zeroHtml = `<details style="margin-top:6px;"><summary style="cursor:pointer;font-weight:600;font-size:0.75rem;color:var(--ink-secondary);">查看本次库存置 0 的 ${stats.zeroedItems.length} 条规格</summary><ul class="export-zero-list">${listItems}</ul></details>`;
+      }
+      box.innerHTML = summaryHtml + zeroHtml;
+      box.style.display = "block";
+    }
+
+    async function exportMergedXlsx() {
+      if (!appData || !Array.isArray(appData.offers)) {
+        alert("实时行情数据尚未加载完成，请稍后再试。");
+        return;
+      }
+      let tpl = getActiveExportTemplate();
+      if (!tpl) {
+        tpl = await fetchDefaultExportTemplate();
+        updateExportTemplateStatus();
+      }
+      if (!tpl || !tpl.rows?.length) {
+        alert("未找到可导出的闲鱼表格模板，请在页面底部「闲鱼改价导出模板」中上传 .xlsx 或 .csv 文件。");
+        return;
+      }
+
+      const btn = document.getElementById("btnExportXlsx");
+      const btnText = document.getElementById("btnExportXlsxText");
+      if (btn) btn.disabled = true;
+      if (btnText) btnText.textContent = "导出中...";
+
+      try {
+        const result = buildUpdatedExportData(tpl);
+        const bytes = generateXlsxUint8Array(result.sheetName, result.headers, result.rows, result.numericCols);
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
+        const filename = `闲鱼实时改价合并_${stamp}.xlsx`;
+
+        const blob = new Blob([bytes], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+        renderExportSummary(result.stats, filename);
+      } catch (err) {
+        alert("导出表格失败：" + err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+        if (btnText) btnText.textContent = "导出表格";
+      }
+    }
+
+    /* ----- 上传自定义 .xlsx / .csv 合并替换模板 ----- */
+    function parseCsvText(text) {
+      const cleaned = text.replace(/^\uFEFF/, "");
+      const rows = [];
+      let row = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < cleaned.length; i++) {
+        const ch = cleaned[i];
+        if (inQuotes) {
+          if (ch === '"') {
+            if (cleaned[i + 1] === '"') { cur += '"'; i++; }
+            else { inQuotes = false; }
+          } else {
+            cur += ch;
+          }
+        } else if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ",") {
+          row.push(cur); cur = "";
+        } else if (ch === "\r") {
+          if (cleaned[i + 1] === "\n") i++;
+          row.push(cur); rows.push(row); row = []; cur = "";
+        } else if (ch === "\n") {
+          row.push(cur); rows.push(row); row = []; cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      if (cur.length || row.length) {
+        row.push(cur);
+        if (row.some((c) => c !== "")) rows.push(row);
+      }
+      return { sheetName: "Sheet1", headers: rows[0] || [], rows: rows.slice(1) };
+    }
+
+    async function inflateRawBytes(compressed) {
+      if (typeof DecompressionStream === "undefined") {
+        throw new Error("当前浏览器不支持原生解压压缩版 .xlsx，请升级浏览器或上传 .csv 文件");
+      }
+      const ds = new DecompressionStream("deflate-raw");
+      const stream = new Blob([compressed]).stream().pipeThrough(ds);
+      const buf = await new Response(stream).arrayBuffer();
+      return new Uint8Array(buf);
+    }
+
+    async function readZipEntriesMap(arrayBuffer) {
+      const bytes = new Uint8Array(arrayBuffer);
+      const dv = new DataView(arrayBuffer);
+      let eocdPos = -1;
+      for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
+        if (dv.getUint32(i, true) === 0x06054b50) {
+          eocdPos = i;
+          break;
+        }
+      }
+      if (eocdPos < 0) throw new Error("无效的 .xlsx 文件（未找到 ZIP 索引）");
+
+      const cdCount = dv.getUint16(eocdPos + 10, true);
+      const cdOffset = dv.getUint32(eocdPos + 16, true);
+      const dec = new TextDecoder("utf-8");
+      const files = new Map();
+
+      let ptr = cdOffset;
+      for (let i = 0; i < cdCount; i++) {
+        if (dv.getUint32(ptr, true) !== 0x02014b50) break;
+        const method = dv.getUint16(ptr + 10, true);
+        const compSize = dv.getUint32(ptr + 20, true);
+        const nameLen = dv.getUint16(ptr + 28, true);
+        const extraLen = dv.getUint16(ptr + 30, true);
+        const commentLen = dv.getUint16(ptr + 32, true);
+        const localOffset = dv.getUint32(ptr + 42, true);
+        const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+        ptr += 46 + nameLen + extraLen + commentLen;
+
+        const localNameLen = dv.getUint16(localOffset + 26, true);
+        const localExtraLen = dv.getUint16(localOffset + 28, true);
+        const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+        const rawSlice = bytes.subarray(dataStart, dataStart + compSize);
+        files.set(name, { method, rawSlice });
+      }
+
+      const readText = async (name) => {
+        const entry = files.get(name);
+        if (!entry) return null;
+        const out = entry.method === 0 ? entry.rawSlice : entry.method === 8 ? await inflateRawBytes(entry.rawSlice) : null;
+        if (!out) throw new Error(`不支持的 ZIP 压缩方式: ${entry.method}`);
+        return dec.decode(out);
+      };
+      return { files, readText };
+    }
+
+    function colRefToIndex(ref) {
+      const m = String(ref || "").match(/^([A-Za-z]+)/);
+      if (!m) return 0;
+      let idx = 0;
+      for (const ch of m[1].toUpperCase()) {
+        idx = idx * 26 + (ch.charCodeAt(0) - 64);
+      }
+      return idx - 1;
+    }
+
+    async function parseUploadedXlsx(arrayBuffer) {
+      const zip = await readZipEntriesMap(arrayBuffer);
+      const parser = new DOMParser();
+
+      let sheetName = "Sheet1";
+      const wbText = await zip.readText("xl/workbook.xml");
+      if (wbText) {
+        const wbDoc = parser.parseFromString(wbText, "application/xml");
+        const firstSheet = wbDoc.getElementsByTagName("sheet")[0];
+        if (firstSheet && firstSheet.getAttribute("name")) {
+          sheetName = firstSheet.getAttribute("name");
+        }
+      }
+
+      const sharedStrings = [];
+      const sstText = await zip.readText("xl/sharedStrings.xml");
+      if (sstText) {
+        const sstDoc = parser.parseFromString(sstText, "application/xml");
+        const sis = sstDoc.getElementsByTagName("si");
+        for (let i = 0; i < sis.length; i++) {
+          const ts = sis[i].getElementsByTagName("t");
+          let str = "";
+          for (let j = 0; j < ts.length; j++) str += ts[j].textContent || "";
+          sharedStrings.push(str);
+        }
+      }
+
+      const sheetText = await zip.readText("xl/worksheets/sheet1.xml");
+      if (!sheetText) throw new Error("未在 .xlsx 中找到 sheet1.xml");
+      const sheetDoc = parser.parseFromString(sheetText, "application/xml");
+      const rowEls = sheetDoc.getElementsByTagName("row");
+
+      const rawRows = [];
+      let maxCols = 0;
+      for (let i = 0; i < rowEls.length; i++) {
+        const cEls = rowEls[i].getElementsByTagName("c");
+        const arr = [];
+        for (let j = 0; j < cEls.length; j++) {
+          const c = cEls[j];
+          const colIdx = colRefToIndex(c.getAttribute("r"));
+          const t = c.getAttribute("t") || "n";
+          let val = "";
+          if (t === "s") {
+            const v = c.getElementsByTagName("v")[0];
+            val = v ? (sharedStrings[Number(v.textContent)] ?? "") : "";
+          } else if (t === "inlineStr") {
+            const ts = c.getElementsByTagName("t");
+            for (let k = 0; k < ts.length; k++) val += ts[k].textContent || "";
+          } else {
+            const v = c.getElementsByTagName("v")[0];
+            val = v ? (v.textContent ?? "") : "";
+          }
+          arr[colIdx] = val;
+          if (colIdx + 1 > maxCols) maxCols = colIdx + 1;
+        }
+        rawRows.push(arr);
+      }
+
+      const normalized = rawRows
+        .map((r) => Array.from({ length: maxCols }, (_, idx) => (r[idx] === undefined ? "" : String(r[idx]))))
+        .filter((r) => r.some((cell) => cell !== ""));
+
+      return {
+        sheetName,
+        headers: normalized[0] || [],
+        rows: normalized.slice(1),
+      };
+    }
+
+    async function handleExportTemplateUpload(inputEl) {
+      const files = [...(inputEl.files || [])];
+      inputEl.value = "";
+      if (!files.length) return;
+
+      try {
+        let mergedHeaders = null;
+        let sheetName = "Sheet1";
+        const mergedRows = [];
+        const sourceFiles = [];
+
+        for (const f of files) {
+          let parsed;
+          if (/\.xlsx$/i.test(f.name)) {
+            const buf = await f.arrayBuffer();
+            parsed = await parseUploadedXlsx(buf);
+          } else {
+            const text = await f.text();
+            parsed = parseCsvText(text);
+          }
+          if (!parsed.headers.length || !parsed.rows.length) {
+            throw new Error(`文件 ${f.name} 中未读取到有效数据行`);
+          }
+          if (!mergedHeaders) {
+            mergedHeaders = parsed.headers;
+            sheetName = parsed.sheetName || "Sheet1";
+          } else if (mergedHeaders.join("|") !== parsed.headers.join("|")) {
+            throw new Error(`文件 ${f.name} 的表头列与其他文件不一致，无法直接合并`);
+          }
+          mergedRows.push(...parsed.rows);
+          sourceFiles.push(f.name);
+        }
+
+        const stockCol = mergedHeaders.indexOf("库存");
+        const salesCol = mergedHeaders.indexOf("销量");
+        const numericCols = [stockCol, salesCol].filter((i) => i >= 0);
+
+        const nextTemplate = {
+          sheetName,
+          sourceFiles,
+          numericCols: numericCols.length ? numericCols : [12, 13],
+          headers: mergedHeaders,
+          rows: mergedRows,
+        };
+        customExportTemplateMemory = nextTemplate;
+        try {
+          localStorage.setItem(EXPORT_TEMPLATE_STORAGE_KEY, JSON.stringify(nextTemplate));
+        } catch {
+          // 若模板体积超出 localStorage 上限，仅在本次页面会话内保留
+        }
+        updateExportTemplateStatus();
+        showExportToast(`<div>已加载并合并 <strong>${escapeHtml(sourceFiles.join(" + "))}</strong>，共 <strong>${mergedRows.length}</strong> 条 SKU，可直接点击「导出表格」。</div>`);
+      } catch (err) {
+        alert("读取上传表格失败：" + err.message);
+      }
+    }
+
+    function resetExportTemplate() {
+      customExportTemplateMemory = null;
+      localStorage.removeItem(EXPORT_TEMPLATE_STORAGE_KEY);
+      updateExportTemplateStatus();
+      showExportToast(`<div>已恢复内置默认合并模板（即刻 + 可立）。</div>`);
+    }
+
     async function init() {
       document.getElementById("btnUsd").classList.toggle("active", displayCur === "USD");
       document.getElementById("btnCny").classList.toggle("active", displayCur === "CNY");
@@ -3622,9 +4572,14 @@
       updateTokenStatusTip();
 
       try {
-        appData = await fetchLatestData();
+        const [latestData] = await Promise.all([
+          fetchLatestData(),
+          fetchDefaultExportTemplate(),
+        ]);
+        appData = latestData;
         lastCheckedAt = Date.now();
         updateMetaLine();
+        updateExportTemplateStatus();
 
         renderBrands();
         renderCountries();
