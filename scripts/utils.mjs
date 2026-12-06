@@ -272,6 +272,10 @@ export const COUNTRY_META = {
   UZ: { name: "乌兹别克斯坦", en: "Uzbekistan", flag: "🇺🇿", currency: "UZS" },
   XI: { name: "国际区", en: "International", flag: "🌐", currency: "USD" },
   DM: { name: "多米尼克", en: "Dominica", flag: "🇩🇲", currency: "XCD" },
+  AD: { name: "安道尔", en: "Andorra", flag: "🇦🇩", currency: "EUR" },
+  BD: { name: "孟加拉国", en: "Bangladesh", flag: "🇧🇩", currency: "BDT" },
+  DO: { name: "多米尼加", en: "Dominican Republic", flag: "🇩🇴", currency: "DOP" },
+  LK: { name: "斯里兰卡", en: "Sri Lanka", flag: "🇱🇰", currency: "LKR" },
   EU: { name: "欧元区", en: "Europe", flag: "🇪🇺", currency: "EUR" },
   WW: { name: "全球", en: "Global", flag: "🌐", currency: "USD" },
 };
@@ -382,6 +386,10 @@ const NAME_TO_CODE = {
   tajikistan: "TJ",
   uzbekistan: "UZ",
   dominica: "DM",
+  andorra: "AD",
+  bangladesh: "BD",
+  "dominican republic": "DO",
+  "sri lanka": "LK",
   europe: "EU",
   global: "WW",
 };
@@ -405,10 +413,46 @@ export const EXCLUDED_COUNTRIES_BY_BRAND = {
   uber: new Set(["DM"]),
 };
 
+const GLOBAL_EXCLUDED_COUNTRIES = new Set(["WW", "XI"]);
+const zhRegionNames = typeof Intl !== "undefined" && Intl.DisplayNames
+  ? new Intl.DisplayNames(["zh-Hans"], { type: "region" })
+  : null;
+const enRegionNames = typeof Intl !== "undefined" && Intl.DisplayNames
+  ? new Intl.DisplayNames(["en"], { type: "region" })
+  : null;
+
 /**
- * 判断该国家在指定品牌系列下是否需要排除
+ * 获取国家/地区中文名与国旗（优先查表，未知合法两位 ISO 代码自动生成中文名与国旗 Emoji）
+ */
+export function getCountryMeta(rawCode) {
+  const cc = String(rawCode || "").trim().toUpperCase();
+  if (COUNTRY_META[cc]) return COUNTRY_META[cc];
+  let name = cc;
+  let en = cc;
+  let flag = "🏳️";
+  if (/^[A-Z]{2}$/.test(cc)) {
+    flag = String.fromCodePoint(0x1f1e6 + cc.charCodeAt(0) - 65, 0x1f1e6 + cc.charCodeAt(1) - 65);
+    try {
+      const zh = zhRegionNames?.of(cc);
+      if (zh && zh !== cc) name = zh;
+    } catch {
+      // ignore
+    }
+    try {
+      const enVal = enRegionNames?.of(cc);
+      if (enVal && enVal !== cc) en = enVal;
+    } catch {
+      // ignore
+    }
+  }
+  return { name, en, flag, currency: "USD" };
+}
+
+/**
+ * 判断该国家在指定品牌系列下是否需要排除（全系列统一剔除全球 WW 与国际区 XI）
  */
 export function isExcludedCountry(country, brand = "apple") {
+  if (GLOBAL_EXCLUDED_COUNTRIES.has(country)) return true;
   const set = EXCLUDED_COUNTRIES_BY_BRAND[brand] || EXCLUDED_COUNTRIES;
   return set.has(country);
 }

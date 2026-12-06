@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BRAND_SERIES, COUNTRY_META, DATA_DIR, isExcludedCountry, loadEnv, roundNum } from "./utils.mjs";
+import { BRAND_SERIES, COUNTRY_META, DATA_DIR, getCountryMeta, isExcludedCountry, loadEnv, roundNum } from "./utils.mjs";
 import { fetchExchangeRates } from "./rates.mjs";
 import { checkAndNotifyRestock } from "./alerts.mjs";
 import { collectTamana } from "./providers/tamana.mjs";
@@ -258,7 +258,7 @@ export async function runCollect() {
   const countrySet = new Set(finalOffers.map((o) => o.country));
   const countries = {};
   for (const cc of [...countrySet].sort()) {
-    const meta = COUNTRY_META[cc] || { name: cc, en: cc, flag: "🏳️", currency: "USD" };
+    const meta = getCountryMeta(cc);
     const cOffers = finalOffers.filter((o) => o.country === cc);
     const curStats = new Map();
     for (const o of cOffers) {
