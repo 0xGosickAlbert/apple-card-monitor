@@ -392,6 +392,7 @@ export const BRAND_SERIES = [
   { id: "xbox", name: "Xbox 系列", icon: "❎" },
   { id: "steam", name: "Steam 系列", icon: "🕹️" },
   { id: "nintendo", name: "Nintendo 系列", icon: "🍄" },
+  { id: "uber", name: "Uber 系列", icon: "🚗" },
 ];
 
 export const EXCLUDED_COUNTRIES = new Set(["KR", "MY", "HK", "DM"]);
@@ -401,6 +402,7 @@ export const EXCLUDED_COUNTRIES_BY_BRAND = {
   xbox: new Set(["DM", "MH", "TL", "ZW", "WW"]),
   steam: new Set(["DM"]),
   nintendo: new Set(["DM"]),
+  uber: new Set(["DM"]),
 };
 
 /**
@@ -495,7 +497,20 @@ export function isNintendoBrandName(name) {
 }
 
 /**
- * 统一判断商品名称所属礼品卡系列（apple / playstation / xbox / steam / nintendo），非目标礼品卡返回 null
+ * 识别 Uber / Uber Eats 通用储值礼品卡（严格排除 Uber One 订阅会员及近似拼写品牌）
+ */
+export function isUberBrandName(name) {
+  if (!name) return false;
+  const s = String(name).trim();
+  const excluded =
+    /\b(uber\s*one|membership|subscription|pass|plus|monthly|annual|driver|promo|coupon|\d+\s*(?:m|mo|month|months|day|days|week|weeks|year|years|yr)|aylık)\b/i;
+  if (excluded.test(s)) return false;
+  return /^uber\b/i.test(s) ||
+    /\buber(?:\s+(?:eats|rides))?\s+(?:gift\s*card|card|voucher|cash|credit|wallet|top[- ]?up)\b/i.test(s);
+}
+
+/**
+ * 统一判断商品名称所属礼品卡系列（apple / playstation / xbox / steam / nintendo / uber），非目标礼品卡返回 null
  */
 export function detectBrandSeries(name) {
   if (isAppleBrandName(name)) return "apple";
@@ -503,6 +518,7 @@ export function detectBrandSeries(name) {
   if (isXboxBrandName(name)) return "xbox";
   if (isSteamBrandName(name)) return "steam";
   if (isNintendoBrandName(name)) return "nintendo";
+  if (isUberBrandName(name)) return "uber";
   return null;
 }
 

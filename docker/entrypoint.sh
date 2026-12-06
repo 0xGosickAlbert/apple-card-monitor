@@ -65,9 +65,9 @@ sync_to_remote || true
 node scripts/serve.mjs >/tmp/serve.log 2>&1 &
 echo "[$(date '+%F %T')] 内网看板已就绪: http://<NAS_IP>:${PORT}"
 
-# 5. 24 小时循环同步（5 大系列浏览器快照 -> 推送 browser-cache.json 触发 GitHub Pages 部署 -> 全站 16 平台聚合）
+# 5. 24 小时循环同步（6 大系列浏览器快照 -> 推送 browser-cache.json 触发 GitHub Pages 部署 -> 全站 16 平台聚合）
 run_once() {
-  echo "[$(date '+%F %T')] === 开始新一轮全 5 系列采集（Apple/PSN/Xbox/Steam/Nintendo） ==="
+  echo "[$(date '+%F %T')] === 开始新一轮全 6 系列采集（Apple/PSN/Xbox/Steam/Nintendo/Uber） ==="
   sync_to_remote || echo "[$(date '+%F %T')] 警告: 采集前拉取远端失败，暂用本地工作区继续"
 
   set +e
@@ -98,7 +98,7 @@ run_once() {
           break
         fi
         git add docs/data/browser-cache.json
-        git commit -m "chore: NAS 定时同步 5 系列 Bitrefill / Kryptomate / Prezzee AU 浏览器快照" >/dev/null 2>&1
+        git commit -m "chore: NAS 定时同步 6 系列 Bitrefill / Kryptomate / Prezzee AU 浏览器快照" >/dev/null 2>&1
         if git push origin "$BRANCH" 2>/tmp/git-push.err; then
           PUSH_OK=1
           break

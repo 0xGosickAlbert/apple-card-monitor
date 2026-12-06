@@ -321,7 +321,7 @@ async function main() {
       await kmPage.waitForTimeout(3000);
       if (await waitForChallengeIfConfigured(kmPage, "Kryptomate")) {
         const kmMap = new Map();
-        for (const kw of ["Apple", "iTunes", "App Store", "PlayStation", "PSN", "Xbox", "Steam", "Nintendo", "Nintendo eShop"]) {
+        for (const kw of ["Apple", "iTunes", "App Store", "PlayStation", "PSN", "Xbox", "Steam", "Nintendo", "Nintendo eShop", "Uber", "Uber Eats"]) {
           const r = await browserFetchJson(kmPage, `https://cryptomate.store/api/v2/home_search?key=${encodeURIComponent(kw)}`);
           if (r.ok) {
             for (const gc of r.data?.data?.gift_cards || []) {
@@ -347,23 +347,23 @@ async function main() {
       await brPage.waitForTimeout(2500);
       if (await waitForChallengeIfConfigured(brPage, "Bitrefill")) {
         const slugSet = new Set();
-        for (const q of ["apple", "itunes", "app store", "playstation", "psn", "xbox", "steam", "nintendo", "nintendo eshop"]) {
+        for (const q of ["apple", "itunes", "app store", "playstation", "psn", "xbox", "steam", "nintendo", "nintendo eshop", "uber", "uber eats"]) {
           const r = await browserFetchJson(brPage, `https://www.bitrefill.com/api/omni?q=${encodeURIComponent(q)}&limit=100`);
           if (r.ok) {
             for (const p of r.data?.products || []) {
               const bn = String(p.baseName || "").toLowerCase();
               const nm = String(p.name || "").toLowerCase();
               const id = String(p._id || "").toLowerCase();
-              if (/(game[- ]?pass|gamepass|ps[- ]?plus|playstation[- ]?plus|playstation[- ]?now|ea[- ]?play|switch[- ]?online|online|membership|family|individual|expansion|ultimate|month|days|points|coins|random|mystery|deck|dlc|bundle|edition|skins)/i.test(id + " " + nm)) {
+              if (/(uber[- ]?one|game[- ]?pass|gamepass|ps[- ]?plus|playstation[- ]?plus|playstation[- ]?now|ea[- ]?play|switch[- ]?online|online|membership|family|individual|expansion|ultimate|month|days|points|coins|random|mystery|deck|dlc|bundle|edition|skins)/i.test(id + " " + nm)) {
                 continue;
               }
               if (
                 bn === "apple" || bn.includes("itunes") || bn.includes("app store") ||
-                bn.includes("playstation") || bn.includes("xbox") || bn.includes("steam") || bn.includes("nintendo") ||
+                bn.includes("playstation") || bn.includes("xbox") || bn.includes("steam") || bn.includes("nintendo") || /\buber\b/.test(bn) ||
                 nm.includes("itunes") || nm.includes("app store") || nm.includes("playstation") ||
-                nm.includes("xbox") || nm.includes("steam") || nm.includes("nintendo") ||
+                nm.includes("xbox") || nm.includes("steam") || nm.includes("nintendo") || /\buber\b/.test(nm) ||
                 id.startsWith("apple-") || id.startsWith("itunes-") || id.startsWith("app-store-") ||
-                id.startsWith("playstation-") || id.startsWith("psn-") || id.startsWith("xbox-") || id.startsWith("steam-") || id.startsWith("nintendo-")
+                id.startsWith("playstation-") || id.startsWith("psn-") || id.startsWith("xbox-") || id.startsWith("steam-") || id.startsWith("nintendo-") || id.startsWith("uber-")
               ) {
                 slugSet.add(p._id);
               }
@@ -406,8 +406,8 @@ async function main() {
           for (const m of smRes.text.matchAll(/<loc>([^<]+)<\/loc>/gi)) {
             const u = m[1];
             if (!/\/store\//.test(u)) continue;
-            if (!/(apple|itunes|app-store|playstation|psn|xbox|steam|nintendo|eshop)/i.test(u)) continue;
-            if (/(game[- ]?pass|live[- ]?gold|ps[- ]?plus|playstation[- ]?plus|switch[- ]?online|online|membership|family|individual|expansion|ultimate|essential)/i.test(u)) continue;
+            if (!/(apple|itunes|app-store|playstation|psn|xbox|steam|nintendo|eshop|(?:^|[\/-])uber(?:[\/-]|$))/i.test(u)) continue;
+            if (/(uber[- ]?one|game[- ]?pass|live[- ]?gold|ps[- ]?plus|playstation[- ]?plus|switch[- ]?online|online|membership|family|individual|expansion|ultimate|essential)/i.test(u)) continue;
             targetUrls.push(u);
           }
           for (const pUrl of [...new Set(targetUrls)]) {

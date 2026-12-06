@@ -9,6 +9,7 @@ const BRAND_SLUGS = [
   { slug: "xbox", brand: "xbox" },
   { slug: "steam", brand: "steam" },
   { slug: "nintendo", brand: "nintendo" },
+  { slug: "uber", brand: "uber" },
 ];
 
 const FALLBACK_PREFIXES = [
@@ -38,7 +39,7 @@ function slugifyProduct(p) {
 }
 
 const DENOM_EXCLUDED_RE =
-  /\b(game\s*pass|gamepass|microsoft\s*365|office\s*365|ps\s*plus|playstation\s*plus|ea\s*play|online|expansion|individual|subscription|membership|ultimate|core|essential|gold|family|personal|\d+\s*(?:mo|month|months|day|days|week|weeks|yr|year|years))\b/i;
+  /\b(uber\s*one|game\s*pass|gamepass|microsoft\s*365|office\s*365|ps\s*plus|playstation\s*plus|ea\s*play|online|expansion|individual|subscription|membership|ultimate|core|essential|gold|family|personal|\d+\s*(?:mo|month|months|day|days|week|weeks|yr|year|years))\b/i;
 
 const CUR_LIST = "USD|GBP|EUR|TRY|JPY|HKD|TWD|AUD|CAD|CHF|DKK|NOK|SEK|PLN|BRL|KRW|AED|SAR|INR|NGN|NZD|MXN|COP|ARS|CLP|PEN|ZAR|SGD|MYR|THB|IDR|PHP|VND|HUF|CZK|RON|KWD|QAR|BHD|OMR|UAH";
 

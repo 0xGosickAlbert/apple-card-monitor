@@ -5,7 +5,15 @@ const SITE_NAME = "Statero";
 const BASE_URL = "https://tamana-api.bamboocardportal.com/api/app/brands";
 const USDT_MULTIPLIER = 1.04; // Statero（原 Tamana）前端结账使用 USDT，固定乘以 rp = 1.04 系数
 const ITEM_EXCLUDED_RE =
-  /\b(online|membership|subscription|family|individual|expansion|pack|pass|plus|game\s*pass|gamepass|ea\s*play|gold|ultimate|core|essential|dlc|bundle|edition|\d+\s*(?:m|mo|month|months|day|days|week|weeks|year|years|yr))\b/i;
+  /\b(uber\s*one|online|membership|subscription|family|individual|expansion|pack|pass|plus|game\s*pass|gamepass|ea\s*play|gold|ultimate|core|essential|dlc|bundle|edition|\d+\s*(?:m|mo|month|months|day|days|week|weeks|year|years|yr))\b/i;
+
+const CURRENCY_TO_COUNTRY = {
+  USD: "US", GBP: "GB", EUR: "EU", JPY: "JP", HKD: "HK", TWD: "TW",
+  TRY: "TR", INR: "IN", AUD: "AU", CAD: "CA", CHF: "CH", NZD: "NZ",
+  SEK: "SE", NOK: "NO", DKK: "DK", PLN: "PL", BRL: "BR", MXN: "MX",
+  AED: "AE", SAR: "SA", ZAR: "ZA", SGD: "SG", KRW: "KR", CLP: "CL",
+  EGP: "EG", RON: "RO",
+};
 
 /**
  * 采集 Tamana 全量 Apple / PlayStation / Xbox 礼品卡报价
@@ -41,11 +49,13 @@ export async function collectTamana() {
     async (brandItem) => {
       try {
         const detail = await fetchJson(`${BASE_URL}/${brandItem.id}`, {}, { timeoutMs: 15000 });
-        const country = normalizeCountry(brandItem.countryCode, brandItem.name);
+        const brandCurrency = String(detail?.currencyCode || brandItem.currencyCode || "").toUpperCase();
+        let country = normalizeCountry(brandItem.countryCode, brandItem.name);
+        if (country === "WW" && CURRENCY_TO_COUNTRY[brandCurrency]) {
+          country = CURRENCY_TO_COUNTRY[brandCurrency];
+        }
         if (isExcludedCountry(country, brandItem.brandSeries)) return;
         const products = detail?.products || [];
-
-        const brandCurrency = String(detail?.currencyCode || brandItem.currencyCode || "").toUpperCase();
         for (const p of products) {
           if (p.name && ITEM_EXCLUDED_RE.test(p.name)) continue;
           const rate = Number(p.defaultCurrencyRate) || 1; // 1 USD = rate * p.currencyCode
@@ -124,5 +134,21 @@ export async function collectTamana() {
     220
   );
 
-  return offers;
+  // 同品牌同国家同规格去重（如 Uber / Uber Eats / Uber Rides & Eats 合并保留最优价）
+  const deduped = new Map();
+  for (const o of offers) {
+    const key = `${o.brand}|${o.country}|${o.currency}|${o.type}|${o.type === "range" ? `${o.minFaceValue}-${o.maxFaceValue}` : o.faceValue}`;
+    const prev = deduped.get(key);
+    if (!prev) {
+      deduped.set(key, o);
+      continue;
+    }
+    const oPrice = o.type === "range" ? o.unitPayUsd : o.payUsd;
+    const pPrice = prev.type === "range" ? prev.unitPayUsd : prev.payUsd;
+    if ((o.inStock && !prev.inStock) || (o.inStock === prev.inStock && oPrice < pPrice)) {
+      deduped.set(key, o);
+    }
+  }
+
+  return [...deduped.values()];
 }

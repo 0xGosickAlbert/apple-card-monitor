@@ -38,6 +38,7 @@ export async function collectCoinsbee() {
     { brand: "xbox", primary: "Xbox-Live", fallback: null },
     { brand: "steam", primary: "Steam", fallback: null },
     { brand: "nintendo", primary: "Nintendo", fallback: null },
+    { brand: "uber", primary: "Uber", fallback: "Uber-Eats" },
   ];
 
   const countryTasks = [];
@@ -78,7 +79,7 @@ export async function collectCoinsbee() {
 
   const isNonGiftCardItem = (p) => {
     const txt = `${p.title || ""} ${p.name || ""} ${p.description || ""}`;
-    return /\b(month|months|day|days|week|weeks|year|years|plus|now|essential|extra|deluxe|game\s*pass|gamepass|core|ultimate|ea\s*play|gold|online|family|individual|expansion|subscription|membership|random|mystery|deck|dlc|bundle|edition|skins|points|coins)\b/i.test(txt);
+    return /\b(uber\s*one|month|months|day|days|week|weeks|year|years|plus|now|essential|extra|deluxe|game\s*pass|gamepass|core|ultimate|ea\s*play|gold|online|family|individual|expansion|subscription|membership|random|mystery|deck|dlc|bundle|edition|skins|points|coins)\b/i.test(txt);
   };
 
   const rawOffers = [];

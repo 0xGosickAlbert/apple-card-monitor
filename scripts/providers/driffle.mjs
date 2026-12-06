@@ -14,6 +14,8 @@ const QUERIES = [
   "Xbox Gift Card",
   "Steam Gift Card",
   "Nintendo eShop Gift Card",
+  "Uber Gift Card",
+  "Uber Eats Gift Card",
 ];
 
 function parseRegion(regionName, title) {

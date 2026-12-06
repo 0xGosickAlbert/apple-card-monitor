@@ -9,6 +9,8 @@ const CATEGORY_PAGES = [
   { brand: "xbox", url: "https://www.turgame.com/xbox-live-gift-cards/" },
   { brand: "steam", url: "https://www.turgame.com/steam-gift-cards/" },
   { brand: "nintendo", url: "https://www.turgame.com/nintendo/" },
+  { brand: "uber", url: "https://www.turgame.com/uber/" },
+  { brand: "uber", url: "https://www.turgame.com/uber-eats/" },
 ];
 
 const CUR_TO_COUNTRY = {
