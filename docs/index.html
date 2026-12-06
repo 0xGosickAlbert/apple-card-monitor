@@ -898,6 +898,172 @@
       border-color: var(--signal-accent);
     }
 
+    /* =====================================================================
+       拆分组合更省钱提示面板（至多 3 张面值相加比单买更便宜时展示）
+       ===================================================================== */
+    .split-panel {
+      background: linear-gradient(105deg, var(--signal-save-soft) 0%, var(--bg-surface) 42%);
+      border: 1px solid var(--signal-save-border);
+      border-radius: var(--radius-lg);
+      padding: 14px 18px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .split-panel.fallback-mode {
+      background: var(--bg-surface);
+      border-color: var(--border-strong);
+    }
+
+    .split-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .split-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.9375rem;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .split-title .svg-ico {
+      color: var(--signal-save);
+    }
+
+    .split-panel.fallback-mode .split-title .svg-ico {
+      color: var(--signal-accent);
+    }
+
+    .split-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .split-item {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+    }
+
+    .split-item-left {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .split-item-tags {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .split-legs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .split-plus {
+      font-size: 0.8125rem;
+      font-weight: 700;
+      color: var(--ink-muted);
+    }
+
+    .split-leg-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      font-size: 0.8125rem;
+      color: var(--ink-primary);
+    }
+
+    .split-leg-fv {
+      font-weight: 700;
+      cursor: pointer;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      padding: 0;
+      font: inherit;
+    }
+
+    .split-leg-fv:hover {
+      text-decoration: underline;
+    }
+
+    .split-leg-site {
+      color: var(--ink-secondary);
+      font-weight: 500;
+    }
+
+    .split-leg-buy {
+      display: inline-flex;
+      align-items: center;
+      color: var(--signal-save);
+      text-decoration: none;
+      font-weight: 600;
+      margin-left: 2px;
+    }
+
+    .split-leg-buy:hover {
+      text-decoration: underline;
+    }
+
+    .split-item-right {
+      text-align: right;
+      flex-shrink: 0;
+    }
+
+    .split-total {
+      font-size: 1.0625rem;
+      font-weight: 800;
+      color: var(--ink-primary);
+      line-height: 1.2;
+    }
+
+    .split-save-line {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--signal-save);
+      margin-top: 2px;
+    }
+
+    .split-sub-line {
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      margin-top: 1px;
+    }
+
+    @media (max-width: 680px) {
+      .split-item {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .split-item-right {
+        text-align: left;
+        padding-top: 6px;
+        border-top: 1px dashed var(--border-hairline);
+      }
+    }
+
     .offer-row.out {
       opacity: 0.62;
     }
@@ -1535,6 +1701,9 @@
         </div>
       </section>
 
+      <!-- 3.5 拆分面值组合更省钱智能提示（至多 3 张） -->
+      <section class="split-panel" id="splitComboPanel" style="display:none;" aria-label="拆分组合比价提示"></section>
+
       <!-- 4. 全网比价排行榜 -->
       <section class="offer-list" id="offerList" aria-label="平台实时比价排行"></section>
 
@@ -2114,6 +2283,284 @@
       `;
     }
 
+    function findCheaperSplitCombos(targetFv, cur, directBestUsd) {
+      const targetC = Math.round(targetFv * 100);
+      if (!(targetC > 0)) return [];
+
+      const inStockPool = getBrandOffers().filter(
+        (o) => o.country === selectedCountry && o.currency === cur && o.inStock && o.stockCount !== 0
+      );
+      if (!inStockPool.length) return [];
+
+      // 1. 收集所有小于 targetFv 的固定面值候选报价
+      const offersByCents = new Map();
+      const pushOffer = (c, item) => {
+        if (!(c > 0) || c >= targetC || !(item.calcPayUsd > 0)) return;
+        let arr = offersByCents.get(c);
+        if (!arr) {
+          arr = [];
+          offersByCents.set(c, arr);
+        }
+        arr.push(item);
+      };
+
+      const fixedCentsSet = new Set();
+      for (const o of inStockPool) {
+        if (o.type === "fixed" && o.faceValue > 0 && o.payUsd > 0) {
+          const c = Math.round(o.faceValue * 100);
+          if (c > 0 && c < targetC) {
+            fixedCentsSet.add(c);
+            pushOffer(c, { ...o, calcPayUsd: o.payUsd, unitFv: o.faceValue });
+          }
+        }
+      }
+
+      // 2. 纳入有货区间卡（如区间上限小于目标面值，或与固定面值补差可组合成目标面值）
+      const ranges = inStockPool.filter((o) => o.type === "range" && o.unitPayUsd > 0 && o.minFaceValue > 0);
+      if (ranges.length) {
+        const probeCents = new Set(fixedCentsSet);
+        for (const fc of fixedCentsSet) {
+          const rem = targetC - fc;
+          if (rem > 0 && rem < targetC) probeCents.add(rem);
+        }
+        for (const r of ranges) {
+          const maxC = Math.round(r.maxFaceValue * 100);
+          if (maxC > 0 && maxC < targetC) {
+            probeCents.add(maxC);
+            if (targetC - maxC > 0) probeCents.add(targetC - maxC);
+            if (targetC - 2 * maxC > 0) probeCents.add(targetC - 2 * maxC);
+          }
+        }
+        for (const r of ranges) {
+          const step = r.step || 1;
+          for (const c of probeCents) {
+            const v = c / 100;
+            if (v < r.minFaceValue || v > r.maxFaceValue) continue;
+            if (step > 1 && Math.abs(((v - r.minFaceValue) / step) - Math.round((v - r.minFaceValue) / step)) >= 1e-4) {
+              continue;
+            }
+            pushOffer(c, { ...r, calcPayUsd: v * r.unitPayUsd, unitFv: v });
+          }
+        }
+      }
+
+      // 3. 每个面值按单价升序排列，并控制候选面值总数保证毫秒级计算
+      for (const arr of offersByCents.values()) {
+        arr.sort((a, b) => a.calcPayUsd - b.calcPayUsd);
+      }
+
+      let unitCentsList = [...offersByCents.keys()];
+      if (unitCentsList.length > 48) {
+        unitCentsList.sort((a, b) => {
+          const ua = offersByCents.get(a)[0].calcPayUsd / a;
+          const ub = offersByCents.get(b)[0].calcPayUsd / b;
+          return ua - ub;
+        });
+        unitCentsList = unitCentsList.slice(0, 48);
+      }
+      unitCentsList.sort((a, b) => a - b);
+
+      const pickForCombo = (centsTuple, restrictSiteId = null) => {
+        const qtyMap = new Map();
+        for (const c of centsTuple) qtyMap.set(c, (qtyMap.get(c) || 0) + 1);
+        const legs = [];
+        let totalUsd = 0;
+        const siteIds = new Set();
+
+        for (const [c, needQty] of qtyMap.entries()) {
+          const pool = offersByCents.get(c) || [];
+          let remain = needQty;
+          for (const item of pool) {
+            if (restrictSiteId && item.siteId !== restrictSiteId) continue;
+            const avail = typeof item.stockCount === "number" && item.stockCount > 0 ? item.stockCount : Infinity;
+            const take = Math.min(remain, avail);
+            if (take <= 0) continue;
+            legs.push({
+              fv: c / 100,
+              qty: take,
+              offer: item,
+              subtotalUsd: item.calcPayUsd * take,
+            });
+            totalUsd += item.calcPayUsd * take;
+            siteIds.add(item.siteId);
+            remain -= take;
+            if (remain === 0) break;
+          }
+          if (remain > 0) return null;
+        }
+
+        legs.sort((a, b) => b.fv - a.fv);
+        return {
+          totalUsd,
+          totalCount: centsTuple.length,
+          legs,
+          siteIds,
+          isSingleSite: siteIds.size === 1,
+          sig: legs.map((l) => `${l.fv}x${l.qty}@${l.offer.siteId}`).join("+"),
+        };
+      };
+
+      const isBetter = (cand, curBest) => {
+        if (!cand) return false;
+        if (!curBest) return true;
+        if (Math.abs(cand.totalUsd - curBest.totalUsd) > 1e-4) return cand.totalUsd < curBest.totalUsd;
+        if (cand.totalCount !== curBest.totalCount) return cand.totalCount < curBest.totalCount;
+        if (cand.isSingleSite !== curBest.isSingleSite) return cand.isSingleSite;
+        return false;
+      };
+
+      const isAcceptable = (plan) => {
+        if (!plan) return false;
+        if (directBestUsd !== null && directBestUsd > 0) {
+          return directBestUsd - plan.totalUsd >= 0.01;
+        }
+        return true;
+      };
+
+      let bestOverall = null;
+      let bestSingleSite = null;
+      let bestTwoCards = null;
+      const allSiteIds = [...new Set(inStockPool.map((o) => o.siteId))];
+
+      const evaluateTuple = (tuple) => {
+        const plan = pickForCombo(tuple, null);
+        if (!isAcceptable(plan)) return;
+        if (isBetter(plan, bestOverall)) bestOverall = plan;
+        if (tuple.length === 2 && isBetter(plan, bestTwoCards)) bestTwoCards = plan;
+        if (plan.isSingleSite) {
+          if (isBetter(plan, bestSingleSite)) bestSingleSite = plan;
+        } else {
+          for (const sid of allSiteIds) {
+            const sPlan = pickForCombo(tuple, sid);
+            if (isAcceptable(sPlan) && isBetter(sPlan, bestSingleSite)) {
+              bestSingleSite = sPlan;
+            }
+          }
+        }
+      };
+
+      const n = unitCentsList.length;
+      const centsSet = new Set(unitCentsList);
+
+      // 2 张组合：a + b = targetC（O(N) 哈希查找）
+      for (let i = 0; i < n; i++) {
+        const a = unitCentsList[i];
+        const b = targetC - a;
+        if (b >= a && centsSet.has(b)) {
+          evaluateTuple([a, b]);
+        }
+      }
+
+      // 3 张组合：a + b + c = targetC（O(N^2) 哈希查找，绝不超过 3 张）
+      for (let i = 0; i < n; i++) {
+        const a = unitCentsList[i];
+        if (a * 3 > targetC) break;
+        for (let j = i; j < n; j++) {
+          const b = unitCentsList[j];
+          const c = targetC - a - b;
+          if (c < b) break;
+          if (centsSet.has(c)) {
+            evaluateTuple([a, b, c]);
+          }
+        }
+      }
+
+      const plans = [];
+      if (bestOverall) plans.push({ ...bestOverall, badge: `最优 · ${bestOverall.totalCount}张` });
+      if (bestSingleSite && bestSingleSite.sig !== bestOverall?.sig) {
+        plans.push({ ...bestSingleSite, badge: `同站买齐 · ${bestSingleSite.totalCount}张` });
+      } else if (bestTwoCards && bestTwoCards.sig !== bestOverall?.sig && bestOverall?.totalCount === 3) {
+        plans.push({ ...bestTwoCards, badge: "仅需 2 张" });
+      }
+      return plans.slice(0, 2);
+    }
+
+    function renderSplitComboPanel(fv, cur, directBestOffer, realUsd, cnyRate) {
+      const panel = document.getElementById("splitComboPanel");
+      if (!panel) return;
+      const directBestUsd = directBestOffer && directBestOffer.inStock ? directBestOffer.calcPayUsd : null;
+      const plans = findCheaperSplitCombos(fv, cur, directBestUsd);
+
+      if (!plans.length) {
+        panel.style.display = "none";
+        panel.innerHTML = "";
+        return;
+      }
+
+      const isFallback = directBestUsd === null;
+      panel.classList.toggle("fallback-mode", isFallback);
+      const top = plans[0];
+      const topSaveUsd = !isFallback ? directBestUsd - top.totalUsd : 0;
+      const topSavePct = !isFallback && directBestUsd > 0 ? (topSaveUsd / directBestUsd) * 100 : 0;
+
+      const headRightHtml = !isFallback
+        ? `<span class="status-pill st-save num">最多省 ${fmtMoney(topSaveUsd)}（≈ ¥${(topSaveUsd * cnyRate).toFixed(2)} · 省 ${topSavePct.toFixed(2)}%）</span>`
+        : `<span class="status-pill st-info num">≤ 3 张组合凑单</span>`;
+
+      const rowsHtml = plans
+        .map((p) => {
+          const saveUsd = !isFallback ? directBestUsd - p.totalUsd : 0;
+          const savePct = !isFallback && directBestUsd > 0 ? (saveUsd / directBestUsd) * 100 : 0;
+          const fxRatio = realUsd > 0 ? (p.totalUsd / realUsd) * 100 : 0;
+          const legsHtml = p.legs
+            .map((leg) => {
+              const qtyText = leg.qty > 1 ? ` × ${leg.qty}` : "";
+              return `
+                <span class="split-leg-chip">
+                  <button type="button" class="split-leg-fv num" onclick="selectDenom(${leg.fv})" title="点击查看 ${leg.fv} ${escapeHtml(cur)} 实时比价">${leg.fv} ${escapeHtml(cur)}${qtyText}</button>
+                  <span class="split-leg-site">${escapeHtml(leg.offer.siteName)}</span>
+                  <span class="num" style="color:var(--ink-muted);">${fmtMoney(leg.subtotalUsd)}</span>
+                  <a class="split-leg-buy" href="${escapeHtml(leg.offer.url)}" target="_blank" rel="noopener noreferrer" title="前往 ${escapeHtml(leg.offer.siteName)} 购买">↗</a>
+                </span>
+              `;
+            })
+            .join(`<span class="split-plus">+</span>`);
+
+          const singleTag = p.isSingleSite
+            ? `<span class="status-pill st-neutral">同站下单</span>`
+            : `<span class="status-pill st-info">跨站混搭</span>`;
+
+          const saveLine = !isFallback
+            ? `<div class="split-save-line num">较单买省 ${fmtMoney(saveUsd)}（省 ${savePct.toFixed(2)}%）</div>`
+            : `<div class="split-save-line num" style="color:var(--ink-secondary);">合计汇率 ${fxRatio.toFixed(2)}%</div>`;
+
+          const subLine =
+            displayCur === "USD"
+              ? `≈ ¥${(p.totalUsd * cnyRate).toFixed(2)} · 汇率 ${fxRatio.toFixed(2)}%`
+              : `≈ $${p.totalUsd.toFixed(2)} USD · 汇率 ${fxRatio.toFixed(2)}%`;
+
+          return `
+            <div class="split-item">
+              <div class="split-item-left">
+                <div class="split-item-tags">
+                  <span class="rank-pill best num">${p.badge}</span>
+                  ${singleTag}
+                </div>
+                <div class="split-legs">${legsHtml}</div>
+              </div>
+              <div class="split-item-right">
+                <div class="split-total num">${fmtMoney(p.totalUsd)}<span class="price-unit">${displayCur === "USD" ? "USD" : "CNY"}</span></div>
+                ${saveLine}
+                <div class="split-sub-line num">${subLine}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      panel.innerHTML = `
+        <div class="split-head">
+          <div class="split-title">
+            <svg class="svg-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"></path></svg>
+            ${!isFallback ? `拆分买 ${fv} ${escapeHtml(cur)} 更便宜（低于单买 ${escapeHtml(directBestOffer.siteName)} ${fmtMoney(directBestUsd)}）` : `当前无 ${fv} ${escapeHtml(cur)} 单卡有货，可拆分凑单`}
+          </div>
+          ${headRightHtml}
+        </div>
+        <div class="split-list">${rowsHtml}</div>
+      `;
+      panel.style.display = "block";
+    }
+
     function renderOffers() {
       const listEl = document.getElementById("offerList");
       const fxBanner = document.getElementById("fxBanner");
@@ -2135,6 +2582,8 @@
 
       if (!(fv > 0) || !(rate > 0)) {
         hideRefPriceBox();
+        const sp = document.getElementById("splitComboPanel");
+        if (sp) { sp.style.display = "none"; sp.innerHTML = ""; }
         fxBanner.innerHTML = `<div class="cockpit-subject">请选择国家与面值查看实时比价</div>`;
         listEl.innerHTML = `<div class="surface empty-box">暂无该国汇率或报价数据</div>`;
         return;
@@ -2175,6 +2624,7 @@
 
       if (!candidates.length) {
         hideRefPriceBox();
+        renderSplitComboPanel(fv, cur, null, realUsd, cnyRate);
         listEl.innerHTML = `<div class="surface empty-box">暂无平台提供 <strong class="num">${fv} ${escapeHtml(cur)}</strong> 的报价，请尝试切换其他面值或订阅补货提醒。</div>`;
         return;
       }
@@ -2194,6 +2644,8 @@
       const inStockList = computed.filter((x) => x.inStock);
       const bestOffer = inStockList[0] || computed[0];
       const secondOffer = inStockList[1];
+
+      renderSplitComboPanel(fv, cur, inStockList[0] || null, realUsd, cnyRate);
 
       const savedBaseSiteId = getCountryBaseSite(selectedCountry, selectedBrand);
       let matchedBaseOffer = null;
