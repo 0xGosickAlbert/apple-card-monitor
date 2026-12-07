@@ -316,6 +316,8 @@ async function runTests() {
       const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
       assert.ok(scriptMatch, "控制台页面应包含内联 script");
       new Function(scriptMatch[1]);
+      // 防止包含 weixin.qq.com 参数的图片生成器 URL（如 api.pwmqr.com）被二次套娃生成二维码
+      assert.match(scriptMatch[1], /const isWxRawUrl = \(u\) => \/\^https\?:\\\/\\\/\(\[\^\/\]\*\\\.\)\?weixin\\\.qq\\\.com\\\//);
 
       // 动态增删群白名单并持久化至 kv_settings
       const wlAdd = await fetch(`${base}/api/wechat/whitelist`, {

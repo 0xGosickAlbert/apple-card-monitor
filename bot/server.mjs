@@ -214,8 +214,9 @@ async function fetchQrCode() {
     let imgBlock = '';
     const tokenQuery = consoleToken ? '&token=' + encodeURIComponent(consoleToken) : '';
     const showQrUrl = (data.showQrPath || '/api/wechat/show-qr?t=' + Date.now()) + tokenQuery;
-    const isDirectImgUrl = (u) => /^https?:\\/\\//i.test(u) && !/weixin\\.qq\\.com/i.test(u) && (/(\\.png|\\.jpg|\\.jpeg|\\.gif|\\.webp)(\\?|$)/i.test(u) || /qr|qrcode|create-qr-code|barcode/i.test(u));
-    const wxRawLink = (/weixin\\.qq\\.com/i.test(data.qrCodeUrl || '') ? data.qrCodeUrl : '') || (/weixin\\.qq\\.com/i.test(data.qrText || '') ? data.qrText : '');
+    const isWxRawUrl = (u) => /^https?:\\/\\/([^/]*\\.)?weixin\\.qq\\.com\\//i.test(u || '');
+    const isDirectImgUrl = (u) => /^https?:\\/\\//i.test(u || '') && !isWxRawUrl(u) && (/(\\.png|\\.jpg|\\.jpeg|\\.gif|\\.webp)(\\?|$)/i.test(u) || /qr|qrcode|create-qr-code|barcode/i.test(u));
+    const wxRawLink = (isWxRawUrl(data.qrCodeUrl) ? data.qrCodeUrl : '') || (isWxRawUrl(data.qrText) ? data.qrText : '');
     if (data.qrCodeImg && data.qrCodeImg.startsWith('data:image')) {
       imgBlock = '<img src="' + esc(data.qrCodeImg) + '" alt="微信登录二维码" style="width:230px;height:230px;border:1px solid var(--border);border-radius:10px;background:#fff;" />';
     } else if (data.qrCodeUrl && isDirectImgUrl(data.qrCodeUrl)) {
