@@ -74,7 +74,30 @@ export class InventoryDB {
         detail TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS kv_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
+  }
+
+  getSetting(key, fallback = null) {
+    const row = this.db.prepare(`SELECT value FROM kv_settings WHERE key = ?`).get(key);
+    return row ? row.value : fallback;
+  }
+
+  setSetting(key, value) {
+    this.db
+      .prepare(
+        `INSERT INTO kv_settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           value = excluded.value,
+           updated_at = excluded.updated_at`
+      )
+      .run(key, String(value ?? ""), nowIso());
   }
 
   close() {

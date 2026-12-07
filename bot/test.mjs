@@ -311,6 +311,48 @@ async function runTests() {
       assert.equal(pageRes.status, 200);
       const html = await pageRes.text();
       assert.match(html, /礼品卡库存/);
+      assert.match(html, /获取\/刷新微信登录二维码/);
+
+      // 动态增删群白名单并持久化至 kv_settings
+      const wlAdd = await fetch(`${base}/api/wechat/whitelist`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: "88888@chatroom", action: "add" }),
+      }).then((r) => r.json());
+      assert.equal(wlAdd.ok, true);
+      assert.ok(wlAdd.allowedGroups.includes("88888@chatroom"));
+      assert.match(runtime.db.getSetting("allowed_groups", ""), /88888@chatroom/);
+
+      const wlDel = await fetch(`${base}/api/wechat/whitelist`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: "88888@chatroom", action: "remove" }),
+      }).then((r) => r.json());
+      assert.equal(wlDel.ok, true);
+      assert.ok(!wlDel.allowedGroups.includes("88888@chatroom"));
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  await test("10. kv_settings 持久化与未扫码等待状态", async () => {
+    db.setSetting("wechat_pad_key", "KEY_TEST_123456");
+    assert.equal(db.getSetting("wechat_pad_key"), "KEY_TEST_123456");
+    const runtime = await createBotRuntime({
+      BOT_PORT: "0",
+      BOT_HOST: "127.0.0.1",
+      BOT_DB_PATH: ":memory:",
+      MONITOR_DATA_PATH: MONITOR_DATA_PATH,
+      WECHAT_MODE: "ws",
+      WECHAT_PAD_URL: "http://127.0.0.1:1238",
+      WECHAT_ADMIN_KEY: "test_admin_key",
+      WECHAT_PAD_KEY: "",
+      BOT_CONSOLE_TOKEN: "",
+    });
+    await runtime.start();
+    try {
+      assert.equal(runtime.wechat.wsState, "awaiting_login");
+      assert.equal(runtime.wechat.getStatus().hasAdminKey, true);
     } finally {
       await runtime.stop();
     }

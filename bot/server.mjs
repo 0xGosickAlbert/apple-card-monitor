@@ -117,19 +117,22 @@ function buildConsoleHtml() {
 
     <div class="card">
       <div class="tabs">
-        <button class="tab active" id="tabInv" onclick="switchTab('inv')">📦 库存汇总</button>
+        <button class="tab active" id="tabWx" onclick="switchTab('wx')">📱 微信扫码 & 群白名单</button>
+        <button class="tab" id="tabInv" onclick="switchTab('inv')">📦 库存汇总</button>
         <button class="tab" id="tabLogs" onclick="switchTab('logs')">📋 操作流水</button>
-        <button class="tab" id="tabWx" onclick="switchTab('wx')">🔌 微信状态 & 群ID</button>
       </div>
-      <div id="panelInv"></div>
+      <div id="panelWx"></div>
+      <div id="panelInv" style="display:none;"></div>
       <div id="panelLogs" style="display:none;"></div>
-      <div id="panelWx" style="display:none;"></div>
     </div>
   </div>
 </div>
 
 <script>
 let consoleToken = localStorage.getItem('bot_console_token') || '';
+let qrPollTimer = null;
+let currentQrHtml = '';
+
 async function api(url, opts = {}) {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   if (consoleToken) headers['X-Console-Token'] = consoleToken;
@@ -181,7 +184,7 @@ document.getElementById('cmdInput').addEventListener('keydown', (e) => {
 });
 
 function switchTab(name) {
-  for (const [k, btnId, panelId] of [['inv','tabInv','panelInv'],['logs','tabLogs','panelLogs'],['wx','tabWx','panelWx']]) {
+  for (const [k, btnId, panelId] of [['wx','tabWx','panelWx'],['inv','tabInv','panelInv'],['logs','tabLogs','panelLogs']]) {
     document.getElementById(btnId).classList.toggle('active', k === name);
     document.getElementById(panelId).style.display = k === name ? 'block' : 'none';
   }
@@ -189,6 +192,80 @@ function switchTab(name) {
 
 function esc(s) {
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+async function fetchQrCode() {
+  const box = document.getElementById('qrBox');
+  if (box) box.innerHTML = '<div class="sub">⏳ 正在自动申请设备 Key 并向微信请求登录二维码...</div>';
+  try {
+    const data = await api('/api/wechat/qrcode', { method: 'POST', body: JSON.stringify({}) });
+    if (!data.ok) {
+      currentQrHtml = '<div style="color:var(--err);font-size:12.5px;">❌ ' + esc(data.error || '获取二维码失败') + '</div>';
+      if (box) box.innerHTML = currentQrHtml;
+      return;
+    }
+    let imgBlock = '';
+    const tokenQuery = consoleToken ? '&token=' + encodeURIComponent(consoleToken) : '';
+    const showQrUrl = (data.showQrPath || '/api/wechat/show-qr?t=' + Date.now()) + tokenQuery;
+    const isDirectImgUrl = (u) => /^https?:\/\//i.test(u) && !/weixin\.qq\.com/i.test(u) && (/(\.png|\.jpg|\.jpeg|\.gif|\.webp)(\?|$)/i.test(u) || /qr|qrcode|create-qr-code|barcode/i.test(u));
+    const wxRawLink = (/weixin\.qq\.com/i.test(data.qrCodeUrl || '') ? data.qrCodeUrl : '') || (/weixin\.qq\.com/i.test(data.qrText || '') ? data.qrText : '');
+    if (data.qrCodeImg && data.qrCodeImg.startsWith('data:image')) {
+      imgBlock = '<img src="' + esc(data.qrCodeImg) + '" alt="微信登录二维码" style="width:230px;height:230px;border:1px solid var(--border);border-radius:10px;background:#fff;" />';
+    } else if (data.qrCodeUrl && isDirectImgUrl(data.qrCodeUrl)) {
+      imgBlock = '<img src="' + esc(data.qrCodeUrl) + '" alt="微信登录二维码" onerror="this.outerHTML=\'<iframe src=&quot;' + esc(showQrUrl) + '&quot; style=&quot;width:260px;height:280px;border:1px solid var(--border);border-radius:10px;background:#fff;&quot;></iframe>\'" style="width:230px;height:230px;border:1px solid var(--border);border-radius:10px;background:#fff;" />';
+    } else if (wxRawLink) {
+      const genUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=230x230&data=' + encodeURIComponent(wxRawLink);
+      imgBlock = '<img src="' + esc(genUrl) + '" alt="微信登录二维码" onerror="this.outerHTML=\'<iframe src=&quot;' + esc(showQrUrl) + '&quot; style=&quot;width:260px;height:280px;border:1px solid var(--border);border-radius:10px;background:#fff;&quot;></iframe>\'" style="width:230px;height:230px;border:1px solid var(--border);border-radius:10px;background:#fff;" />';
+    } else {
+      imgBlock = '<iframe src="' + esc(showQrUrl) + '" style="width:260px;height:280px;border:1px solid var(--border);border-radius:10px;background:#fff;"></iframe>';
+    }
+    currentQrHtml =
+      '<div style="text-align:center;padding:10px;background:#f9fafb;border:1px solid var(--border);border-radius:10px;">' +
+      imgBlock +
+      '<div id="qrPollStatus" class="sub" style="margin-top:8px;">📱 请使用<strong>实名微信老小号</strong>扫码确认登录（每 3 秒自动检测状态）...</div>' +
+      '<div class="sub mono" style="margin-top:4px;">设备 Key：' + esc(data.key || '') + '</div>' +
+      '</div>';
+    if (box) box.innerHTML = currentQrHtml;
+    startQrPoll();
+    refreshAll();
+  } catch (e) {
+    currentQrHtml = '<div style="color:var(--err);font-size:12.5px;">❌ 请求异常：' + esc(e.message) + '</div>';
+    if (box) box.innerHTML = currentQrHtml;
+  }
+}
+
+function startQrPoll() {
+  if (qrPollTimer) clearInterval(qrPollTimer);
+  qrPollTimer = setInterval(async () => {
+    try {
+      const st = await api('/api/wechat/login-status');
+      const el = document.getElementById('qrPollStatus');
+      if (st.loggedIn) {
+        clearInterval(qrPollTimer);
+        qrPollTimer = null;
+        currentQrHtml = '<div style="padding:12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:13px;">✅ <strong>微信小号已登录成功并自动接入消息通道！</strong>' +
+          (st.nickName || st.wxid ? '（' + esc(st.nickName || st.wxid) + '）' : '') + '<br/>现在把小号拉入群聊，在群里发一句「群ID」即可在下方一键加入白名单。</div>';
+        const box = document.getElementById('qrBox');
+        if (box) box.innerHTML = currentQrHtml;
+        refreshAll();
+      } else if (el) {
+        el.textContent = '⏳ 登录状态：' + (st.stateText || '等待扫码') + '（自动检测中...）';
+      }
+    } catch {}
+  }, 3000);
+}
+
+async function toggleWhitelist(chatId, add) {
+  await api('/api/wechat/whitelist', { method: 'POST', body: JSON.stringify({ chatId, action: add ? 'add' : 'remove' }) });
+  refreshAll();
+}
+
+async function addManualGroup() {
+  const inp = document.getElementById('manualGroupInput');
+  const gid = (inp?.value || '').trim();
+  if (!gid) return;
+  await toggleWhitelist(gid, true);
+  if (inp) inp.value = '';
 }
 
 async function refreshAll() {
@@ -219,25 +296,45 @@ async function refreshAll() {
       : '<p class="sub">暂无操作流水。</p>';
 
     const chats = wx.recentChats || [];
+    const allowedSet = new Set(wx.allowedGroups || []);
     document.getElementById('panelWx').innerHTML =
-      '<div class="sub" style="line-height:1.8;margin-bottom:10px;">' +
-      '<div><strong>模式：</strong>' + esc(wx.mode) + ' ｜ <strong>状态：</strong>' + esc(wx.wsState) + '</div>' +
-      '<div><strong>机器人 wxid：</strong><span class="mono">' + esc(wx.botWxid) + '</span></div>' +
-      '<div><strong>白名单群：</strong><span class="mono">' + esc((wx.allowedGroups || []).join(', ') || '(未配置)') + '</span></div>' +
-      (wx.lastError ? '<div style="color:var(--err);"><strong>最近错误：</strong>' + esc(wx.lastError) + '</div>' : '') +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">' +
+        '<div class="sub" style="line-height:1.7;">' +
+          '<div><strong>通道状态：</strong>' + esc(wx.mode) + ' / <strong>' + esc(wx.wsState) + '</strong> ｜ <strong>设备Key：</strong><span class="mono">' + esc(wx.deviceKeyMasked || '未生成') + '</span></div>' +
+          '<div><strong>机器人 wxid：</strong><span class="mono">' + esc(wx.botWxid) + '</span></div>' +
+          (wx.lastError ? '<div style="color:var(--err);"><strong>最近提示：</strong>' + esc(wx.lastError) + '</div>' : '') +
+        '</div>' +
+        '<div style="display:flex;gap:6px;">' +
+          '<button class="btn" onclick="fetchQrCode()">📱 获取/刷新微信登录二维码</button>' +
+        '</div>' +
       '</div>' +
-      '<h3 style="font-size:13px;margin:10px 0 6px;">最近收到消息的群 / 会话（可直接复制群 ID 填入白名单）</h3>' +
+      '<div id="qrBox" style="margin-bottom:12px;">' + (currentQrHtml || (wsOk ? '<div style="padding:8px 12px;border-radius:8px;background:#ecfdf5;color:#065f46;font-size:12.5px;">✅ WebSocket 长连接已在线，可直接私聊或在白名单群内发指令。</div>' : '<div class="sub">点击上方按钮自动生成设备 Key 并获取登录二维码，手机扫码后将自动接通机器人。</div>')) + '</div>' +
+      '<div style="margin-bottom:10px;">' +
+        '<div style="font-size:13px;font-weight:600;margin-bottom:6px;">已授权白名单群（' + allowedSet.size + '）</div>' +
+        '<div style="display:flex;gap:6px;margin-bottom:6px;">' +
+          '<input id="manualGroupInput" placeholder="手动填入群号 xxx@chatroom" style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;" />' +
+          '<button class="qbtn" onclick="addManualGroup()">添加白名单</button>' +
+        '</div>' +
+        (allowedSet.size ? [...allowedSet].map(g => '<span class="pill ok mono" style="display:inline-flex;align-items:center;gap:6px;margin:2px 4px 2px 0;">' + esc(g) + ' <a href="javascript:void(0)" onclick="toggleWhitelist(\\'' + esc(g) + '\\', false)" style="color:var(--err);text-decoration:none;">×</a></span>').join('') : '<span class="sub">尚未绑定群白名单（未绑定前拉进群发一句「群ID」，即可在下方一键加入）。</span>') +
+      '</div>' +
+      '<div style="font-size:13px;font-weight:600;margin:10px 0 6px;">最近收到消息的群 / 会话</div>' +
       (chats.length
-        ? '<table><thead><tr><th>会话 ID</th><th>类型</th><th>最新消息</th></tr></thead><tbody>' +
-          chats.map(c => '<tr><td class="mono">' + esc(c.chatId) + '</td><td>' + (c.isGroup ? '群聊' : '私聊') + '</td><td>' + esc(c.preview) + '</td></tr>').join('') +
+        ? '<table><thead><tr><th>会话 ID</th><th>类型</th><th>最新消息</th><th>操作</th></tr></thead><tbody>' +
+          chats.map(c => {
+            const inWl = allowedSet.has(c.chatId);
+            const btn = c.isGroup
+              ? (inWl ? '<button class="qbtn" onclick="toggleWhitelist(\\'' + esc(c.chatId) + '\\', false)">移出</button>' : '<button class="qbtn" onclick="toggleWhitelist(\\'' + esc(c.chatId) + '\\', true)">+ 白名单</button>')
+              : '-';
+            return '<tr><td class="mono">' + esc(c.chatId) + '</td><td>' + (c.isGroup ? '群聊' : '私聊') + '</td><td>' + esc(c.preview) + '</td><td>' + btn + '</td></tr>';
+          }).join('') +
           '</tbody></table>'
-        : '<p class="sub">暂未收到微信推送消息。接入 WeChatPadPro 后，在群里发一句话此处即可显示群 ID。</p>');
+        : '<p class="sub">扫码登录后，在群里发一句话此处即会自动列出群 ID，支持一键加入白名单。</p>');
   } catch (e) {
     console.error(e);
   }
 }
 
-appendMsg('bot', '欢迎使用内网控制台！输入「帮助」查看全部指令，或点击上方快捷按钮立即测试。');
+appendMsg('bot', '欢迎使用内网控制台！右侧可直接扫码登录微信小号与一键管理群白名单，左侧可随时测试入库、提取与查价指令。');
 refreshAll();
 setInterval(refreshAll, 15000);
 </script>
@@ -249,6 +346,31 @@ export async function createBotRuntime(configOverrides = {}) {
   const config = await loadBotConfig(configOverrides);
   const db = new InventoryDB(config.dbPath);
   const monitorStore = new MonitorDataStore(config.monitorDataPath);
+
+  // 从 SQLite 恢复持久化的设备 Key 与网页白名单配置
+  if (!config.wechat.key) {
+    const savedKey = db.getSetting("wechat_pad_key", "");
+    if (savedKey) {
+      config.wechat.key = savedKey;
+      if (config.wechat.padUrl) {
+        const clean = config.wechat.padUrl.replace(/\/+$/, "");
+        const wsBase = clean.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://");
+        config.wechat.wsUrl = `${wsBase}/ws/GetSyncMsg?key=${encodeURIComponent(savedKey)}`;
+      }
+    }
+  }
+  const savedGroupsRaw = db.getSetting("allowed_groups", "");
+  if (savedGroupsRaw) {
+    try {
+      const arr = JSON.parse(savedGroupsRaw);
+      if (Array.isArray(arr)) {
+        config.allowedGroups = [...new Set([...config.allowedGroups, ...arr.filter(Boolean)])];
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const engine = new CommandEngine({ db, monitorStore, config });
 
   const wechat = new WeChatPadAdapter({
@@ -266,9 +388,11 @@ export async function createBotRuntime(configOverrides = {}) {
 
   const consoleHtml = buildConsoleHtml();
 
-  const checkConsoleAuth = (req, res) => {
+  const checkConsoleAuth = (req, res, urlObj) => {
     if (!config.consoleToken) return true;
-    const token = String(req.headers["x-console-token"] || "").trim();
+    const token = String(
+      req.headers["x-console-token"] || urlObj?.searchParams?.get("token") || ""
+    ).trim();
     if (token === config.consoleToken) return true;
     sendJson(res, 401, { ok: false, error: "Unauthorized" });
     return false;
@@ -310,7 +434,7 @@ export async function createBotRuntime(configOverrides = {}) {
       }
 
       if (pathname.startsWith("/api/")) {
-        if (!checkConsoleAuth(req, res)) return;
+        if (!checkConsoleAuth(req, res, urlObj)) return;
 
         if (req.method === "GET" && pathname === "/api/status") {
           const latest = monitorStore.getSafe();
@@ -365,6 +489,79 @@ export async function createBotRuntime(configOverrides = {}) {
             isDirectCommand: true,
           });
           return sendJson(res, 200, { ok: true, reply });
+        }
+
+        if (req.method === "POST" && pathname === "/api/wechat/qrcode") {
+          const raw = await readRequestBody(req);
+          const body = raw ? JSON.parse(raw) : {};
+          const qr = await wechat.requestLoginQrCode(Boolean(body.forceNewKey));
+          if (qr.key) {
+            db.setSetting("wechat_pad_key", qr.key);
+          }
+          return sendJson(res, 200, qr);
+        }
+
+        if (req.method === "GET" && pathname === "/api/wechat/show-qr") {
+          const padUrl = (config.wechat.padUrl || "").replace(/\/+$/, "");
+          if (!padUrl) {
+            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+            res.end(`<p style="font-family:sans-serif;color:#dc2626;padding:12px;">未配置 WECHAT_PAD_URL</p>`);
+            return;
+          }
+          if (!config.wechat.key) {
+            const keyRes = await wechat.ensureDeviceKey(false);
+            if (!keyRes.ok) {
+              res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+              res.end(`<p style="font-family:sans-serif;color:#dc2626;padding:12px;">${keyRes.error}</p>`);
+              return;
+            }
+            db.setSetting("wechat_pad_key", keyRes.key);
+          }
+          const qrResp = await fetch(
+            `${padUrl}/login/ShowQrCode?key=${encodeURIComponent(config.wechat.key)}`,
+            { signal: AbortSignal.timeout(15000) }
+          );
+          const contentType = qrResp.headers.get("content-type") || "text/html; charset=utf-8";
+          const buf = Buffer.from(await qrResp.arrayBuffer());
+          res.writeHead(qrResp.status, {
+            "Content-Type": contentType,
+            "Cache-Control": "no-store",
+          });
+          res.end(buf);
+          return;
+        }
+
+        if (req.method === "GET" && pathname === "/api/wechat/login-status") {
+          const status = await wechat.checkLoginStatus();
+          if (status.loggedIn && config.wechat.key) {
+            db.setSetting("wechat_pad_key", config.wechat.key);
+          }
+          return sendJson(res, 200, status);
+        }
+
+        if (req.method === "POST" && pathname === "/api/wechat/whitelist") {
+          const raw = await readRequestBody(req);
+          const body = raw ? JSON.parse(raw) : {};
+          const chatId = String(body.chatId || "").trim();
+          const action = String(body.action || "add").trim().toLowerCase();
+          if (!chatId) {
+            return sendJson(res, 400, { ok: false, error: "缺少 chatId" });
+          }
+          const set = new Set(config.allowedGroups);
+          if (action === "remove") {
+            set.delete(chatId);
+          } else {
+            set.add(chatId);
+          }
+          config.allowedGroups = [...set];
+          db.setSetting("allowed_groups", JSON.stringify(config.allowedGroups));
+          db.logOp({
+            action: action === "remove" ? "whitelist_remove" : "whitelist_add",
+            actor: "console-admin",
+            chatId,
+            summary: `${action === "remove" ? "移出" : "添加"}白名单群 ${chatId}`,
+          });
+          return sendJson(res, 200, { ok: true, allowedGroups: config.allowedGroups });
         }
       }
 

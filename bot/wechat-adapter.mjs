@@ -144,6 +144,11 @@ export class WeChatPadAdapter {
         ? this.config.wechat.wsUrl.replace(/([?&]key=)[^&]+/i, "$1***")
         : "",
       padUrl: this.config.wechat.padUrl,
+      hasDeviceKey: Boolean(this.config.wechat.key),
+      deviceKeyMasked: this.config.wechat.key
+        ? `${this.config.wechat.key.slice(0, 6)}...${this.config.wechat.key.slice(-4)}`
+        : "",
+      hasAdminKey: Boolean(this.config.wechat.adminKey),
       botWxid: this.botWxid || "(待自动识别)",
       allowedGroups: this.config.allowedGroups,
       allowPrivate: this.config.allowPrivate,
@@ -153,6 +158,236 @@ export class WeChatPadAdapter {
       lastError: this.lastError,
       recentChats: [...this.recentChats.values()].slice(0, 15),
     };
+  }
+
+  _buildWsUrl(key) {
+    const clean = (this.config.wechat.padUrl || "").replace(/\/+$/, "");
+    if (!clean || !key) return "";
+    const wsBase = clean.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://");
+    return `${wsBase}/ws/GetSyncMsg?key=${encodeURIComponent(key)}`;
+  }
+
+  /**
+   * 运行期热更新设备 Key 并立即建立 WebSocket 连接
+   */
+  updateKeyAndReconnect(newKey) {
+    const key = String(newKey || "").trim();
+    if (!key) return;
+    this.config.wechat.key = key;
+    this.config.wechat.wsUrl = this._buildWsUrl(key);
+    if (this.config.wechat.mode === "off") {
+      this.config.wechat.mode = "ws";
+    }
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+    this._stopped = false;
+    this._reconnectDelayMs = 2000;
+    this._connectWs();
+  }
+
+  /**
+   * 若尚未持有设备授权 Key，则自动用 ADMIN_KEY 调 WeChatPadPro 生成 365 天设备 Key
+   */
+  async ensureDeviceKey(forceNew = false) {
+    if (!forceNew && this.config.wechat.key) {
+      return { ok: true, key: this.config.wechat.key, created: false };
+    }
+    const { padUrl, adminKey } = this.config.wechat;
+    if (!padUrl) return { ok: false, error: "未配置 WECHAT_PAD_URL" };
+    if (!adminKey) return { ok: false, error: "未配置 WECHAT_ADMIN_KEY，无法自动生成设备 Key" };
+
+    const extractKey = (obj) => {
+      if (!obj || typeof obj !== "object") return "";
+      const d = obj.Data ?? obj.data ?? obj;
+      if (typeof d === "string" && d.length >= 6) return d.trim();
+      if (Array.isArray(d) && typeof d[0] === "string") return d[0].trim();
+      if (d && typeof d === "object") {
+        for (const field of ["authKeys", "AuthKeys", "keys", "Keys"]) {
+          if (Array.isArray(d[field]) && typeof d[field][0] === "string") return d[field][0].trim();
+        }
+        for (const field of ["key", "Key", "authKey", "AuthKey", "token", "Token"]) {
+          if (typeof d[field] === "string" && d[field].length >= 6) return d[field].trim();
+        }
+      }
+      return "";
+    };
+
+    const attempts = [
+      {
+        url: `${padUrl}/admin/GenAuthKey1?key=${encodeURIComponent(adminKey)}`,
+        opts: {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ Count: 1, Days: 365 }),
+        },
+      },
+      {
+        url: `${padUrl}/admin/GenAuthKey2?key=${encodeURIComponent(adminKey)}`,
+        opts: { method: "GET" },
+      },
+    ];
+
+    let lastDetail = "";
+    for (const req of attempts) {
+      try {
+        const res = await fetch(req.url, { ...req.opts, signal: AbortSignal.timeout(12000) });
+        const text = await res.text();
+        let parsed = null;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          lastDetail = `HTTP ${res.status}: ${text.slice(0, 160)}`;
+          continue;
+        }
+        const genKey = extractKey(parsed);
+        if (genKey) {
+          this.config.wechat.key = genKey;
+          this.config.wechat.wsUrl = this._buildWsUrl(genKey);
+          return { ok: true, key: genKey, created: true, raw: parsed };
+        }
+        lastDetail = parsed?.Text || parsed?.message || text.slice(0, 200);
+      } catch (err) {
+        lastDetail = err.message;
+      }
+    }
+    return { ok: false, error: `生成设备 Key 失败：${lastDetail}` };
+  }
+
+  /**
+   * 调 WeChatPadPro 获取登录二维码（同时兼容 POST GetLoginQrCodeNew 与 ShowQrCode 透传）
+   */
+  async requestLoginQrCode(forceNewKey = false) {
+    let keyRes = await this.ensureDeviceKey(forceNewKey);
+    if (!keyRes.ok) return keyRes;
+    const { padUrl } = this.config.wechat;
+
+    const callQrApi = async (deviceKey) => {
+      const res = await fetch(
+        `${padUrl}/login/GetLoginQrCodeNew?key=${encodeURIComponent(deviceKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ Check: false, Proxy: "" }),
+          signal: AbortSignal.timeout(15000),
+        }
+      );
+      const text = await res.text();
+      let parsed = {};
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { raw: text.slice(0, 300) };
+      }
+      return { res, parsed, text };
+    };
+
+    try {
+      let deviceKey = keyRes.key;
+      let { res, parsed } = await callQrApi(deviceKey);
+
+      // 若旧设备 Key 已失效/过期且具备 adminKey，自动重新生成一个新设备 Key 再试一次
+      const errMsg = String(parsed?.Text || parsed?.message || "");
+      const keyInvalid =
+        !forceNewKey &&
+        this.config.wechat.adminKey &&
+        (res.status === 401 ||
+          res.status === 403 ||
+          /授权码|key.*(无效|过期|不存在)|invalid.*key|auth.*key/i.test(errMsg));
+      if (keyInvalid) {
+        keyRes = await this.ensureDeviceKey(true);
+        if (keyRes.ok) {
+          deviceKey = keyRes.key;
+          ({ res, parsed } = await callQrApi(deviceKey));
+        }
+      }
+
+      const d = parsed?.Data ?? parsed?.data ?? parsed ?? {};
+      const qrCodeUrl = String(
+        d.QrCodeUrl || d.qrcodeUrl || d.QrUrl || d.qrUrl || d.QrCode || d.qrcode || ""
+      ).trim();
+      const rawImg = String(
+        d.QrCodeImg || d.qrcodeImage || d.QrImg || d.ImgBase64 || d.imgBase64 || ""
+      ).trim();
+      const qrCodeImg =
+        rawImg && !rawImg.startsWith("data:image") && !/^https?:\/\//i.test(rawImg) && rawImg.length > 64
+          ? `data:image/png;base64,${rawImg}`
+          : rawImg;
+      const qrText = String(d.Txt || d.txt || d.Code || d.code || "").trim();
+      const uuid = String(d.Uuid || d.uuid || d.Key || "").trim();
+
+      return {
+        ok: true,
+        key: deviceKey,
+        createdKey: keyRes.created,
+        qrCodeUrl,
+        qrCodeImg,
+        qrText,
+        uuid,
+        showQrPath: `/api/wechat/show-qr?t=${Date.now()}`,
+        raw: parsed,
+      };
+    } catch (err) {
+      return { ok: false, key: keyRes.key, error: `获取登录二维码失败：${err.message}` };
+    }
+  }
+
+  /**
+   * 轮询检测当前设备 Key 的登录状态
+   */
+  async checkLoginStatus() {
+    const { padUrl, key } = this.config.wechat;
+    if (!padUrl || !key) {
+      return { ok: true, loggedIn: false, stateText: "尚未生成设备 Key" };
+    }
+    try {
+      const res = await fetch(
+        `${padUrl}/login/CheckLoginStatus?key=${encodeURIComponent(key)}`,
+        { signal: AbortSignal.timeout(10000) }
+      );
+      const text = await res.text();
+      let parsed = {};
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { raw: text.slice(0, 200) };
+      }
+      const d = parsed?.Data ?? parsed?.data ?? {};
+      const stateNum = Number(d.state ?? d.State ?? d.status ?? d.Status ?? -1);
+      const msgText = String(d.text || d.Text || parsed?.Text || parsed?.message || "");
+      const wxid = String(d.wxid || d.Wxid || d.userName || d.UserName || "").trim();
+      const nickName = String(d.nickName || d.NickName || "").trim();
+      const loggedIn =
+        stateNum === 2 ||
+        Boolean(wxid) ||
+        /登录成功|已登录|在线|online/i.test(msgText);
+
+      if (wxid && !this.botWxid) this.botWxid = wxid;
+      if (loggedIn && this.wsState !== "connected" && this.wsState !== "connecting") {
+        this.updateKeyAndReconnect(key);
+      }
+
+      return {
+        ok: true,
+        loggedIn,
+        state: stateNum,
+        wxid,
+        nickName,
+        stateText: msgText || (loggedIn ? "已登录" : "等待扫码"),
+        raw: parsed,
+      };
+    } catch (err) {
+      return { ok: false, loggedIn: false, error: err.message };
+    }
   }
 
   start() {
@@ -165,6 +400,12 @@ export class WeChatPadAdapter {
     }
     if (mode === "ws" || mode === "both") {
       if (!this.config.wechat.wsUrl || !this.config.wechat.key) {
+        if (this.config.wechat.padUrl && this.config.wechat.adminKey) {
+          this.wsState = "awaiting_login";
+          this.lastError = "";
+          console.log("ℹ️ [WeChat] 已配置 WeChatPadPro 地址与 ADMIN_KEY，请在控制台扫码登录后自动连接。");
+          return;
+        }
         this.wsState = "unconfigured";
         this.lastError = "未配置 WECHAT_PAD_URL 或 WECHAT_PAD_KEY";
         console.warn("⚠️ [WeChat] 缺少 WECHAT_PAD_URL / WECHAT_PAD_KEY，请配置后再重启。");

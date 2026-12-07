@@ -72,6 +72,7 @@ export async function loadBotConfig(overrides = {}) {
       padUrl: wechatPadUrl,
       wsUrl: (env.WECHAT_PAD_WS_URL || buildDefaultWsUrl(wechatPadUrl, wechatPadKey)).trim(),
       key: wechatPadKey,
+      adminKey: (env.WECHAT_ADMIN_KEY || "").trim(),
       sendPath: (env.WECHAT_SEND_PATH || "/message/SendTextMessage").trim(),
       sendFormat: (env.WECHAT_SEND_FORMAT || "msg_item").trim().toLowerCase(),
       botWxid: (env.WECHAT_BOT_WXID || "").trim(),
