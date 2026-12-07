@@ -194,6 +194,13 @@ function esc(s) {
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
+function fallbackQrIframe(imgEl, url) {
+  const iframe = document.createElement('iframe');
+  iframe.src = url;
+  iframe.style.cssText = 'width:260px;height:280px;border:1px solid var(--border);border-radius:10px;background:#fff;';
+  imgEl.replaceWith(iframe);
+}
+
 async function fetchQrCode() {
   const box = document.getElementById('qrBox');
   if (box) box.innerHTML = '<div class="sub">⏳ 正在自动申请设备 Key 并向微信请求登录二维码...</div>';
@@ -207,15 +214,15 @@ async function fetchQrCode() {
     let imgBlock = '';
     const tokenQuery = consoleToken ? '&token=' + encodeURIComponent(consoleToken) : '';
     const showQrUrl = (data.showQrPath || '/api/wechat/show-qr?t=' + Date.now()) + tokenQuery;
-    const isDirectImgUrl = (u) => /^https?:\/\//i.test(u) && !/weixin\.qq\.com/i.test(u) && (/(\.png|\.jpg|\.jpeg|\.gif|\.webp)(\?|$)/i.test(u) || /qr|qrcode|create-qr-code|barcode/i.test(u));
-    const wxRawLink = (/weixin\.qq\.com/i.test(data.qrCodeUrl || '') ? data.qrCodeUrl : '') || (/weixin\.qq\.com/i.test(data.qrText || '') ? data.qrText : '');
+    const isDirectImgUrl = (u) => /^https?:\\/\\//i.test(u) && !/weixin\\.qq\\.com/i.test(u) && (/(\\.png|\\.jpg|\\.jpeg|\\.gif|\\.webp)(\\?|$)/i.test(u) || /qr|qrcode|create-qr-code|barcode/i.test(u));
+    const wxRawLink = (/weixin\\.qq\\.com/i.test(data.qrCodeUrl || '') ? data.qrCodeUrl : '') || (/weixin\\.qq\\.com/i.test(data.qrText || '') ? data.qrText : '');
     if (data.qrCodeImg && data.qrCodeImg.startsWith('data:image')) {
       imgBlock = '<img src="' + esc(data.qrCodeImg) + '" alt="微信登录二维码" style="width:230px;height:230px;border:1px solid var(--border);border-radius:10px;background:#fff;" />';
     } else if (data.qrCodeUrl && isDirectImgUrl(data.qrCodeUrl)) {
-      imgBlock = '<img src="' + esc(data.qrCodeUrl) + '" alt="微信登录二维码" onerror="this.outerHTML=\'<iframe src=&quot;' + esc(showQrUrl) + '&quot; style=&quot;width:260px;height:280px;border:1px solid var(--border);border-radius:10px;background:#fff;&quot;></iframe>\'" style="width:230px;height:230px;border:1px solid var(--border);border-radius:10px;background:#fff;" />';
+      imgBlock = '<img src="' + esc(data.qrCodeUrl) + '" alt="微信登录二维码" data-fallback="' + esc(showQrUrl) + '" onerror="fallbackQrIframe(this, this.dataset.fallback)" style="width:230px;height:230px;border:1px solid var(--border);border-radius:10px;background:#fff;" />';
     } else if (wxRawLink) {
       const genUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=230x230&data=' + encodeURIComponent(wxRawLink);
-      imgBlock = '<img src="' + esc(genUrl) + '" alt="微信登录二维码" onerror="this.outerHTML=\'<iframe src=&quot;' + esc(showQrUrl) + '&quot; style=&quot;width:260px;height:280px;border:1px solid var(--border);border-radius:10px;background:#fff;&quot;></iframe>\'" style="width:230px;height:230px;border:1px solid var(--border);border-radius:10px;background:#fff;" />';
+      imgBlock = '<img src="' + esc(genUrl) + '" alt="微信登录二维码" data-fallback="' + esc(showQrUrl) + '" onerror="fallbackQrIframe(this, this.dataset.fallback)" style="width:230px;height:230px;border:1px solid var(--border);border-radius:10px;background:#fff;" />';
     } else {
       imgBlock = '<iframe src="' + esc(showQrUrl) + '" style="width:260px;height:280px;border:1px solid var(--border);border-radius:10px;background:#fff;"></iframe>';
     }

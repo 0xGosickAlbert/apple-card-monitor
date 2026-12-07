@@ -312,6 +312,10 @@ async function runTests() {
       const html = await pageRes.text();
       assert.match(html, /礼品卡库存/);
       assert.match(html, /获取\/刷新微信登录二维码/);
+      // 校验内联 <script> 语法合法（防止模板字符串转义破坏浏览器端执行）
+      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(scriptMatch, "控制台页面应包含内联 script");
+      new Function(scriptMatch[1]);
 
       // 动态增删群白名单并持久化至 kv_settings
       const wlAdd = await fetch(`${base}/api/wechat/whitelist`, {
