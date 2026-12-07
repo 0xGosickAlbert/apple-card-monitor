@@ -1,0 +1,82 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadEnv } from "../scripts/utils.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const REPO_ROOT = path.resolve(__dirname, "..");
+
+function parseBool(val, fallback) {
+  if (val === undefined || val === null || val === "") return fallback;
+  const s = String(val).trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(s)) return true;
+  if (["0", "false", "no", "off"].includes(s)) return false;
+  return fallback;
+}
+
+function parseNumber(val, fallback) {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function parseList(val) {
+  if (!val) return [];
+  return String(val)
+    .split(/[,;\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function resolveDefaultDbPath() {
+  if (fs.existsSync("/data") && fs.statSync("/data").isDirectory()) {
+    return "/data/inventory.db";
+  }
+  return path.join(REPO_ROOT, "bot-data", "inventory.db");
+}
+
+function buildDefaultWsUrl(httpBase, key) {
+  if (!httpBase) return "";
+  const clean = httpBase.replace(/\/+$/, "");
+  const wsBase = clean.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://");
+  const suffix = key ? `?key=${encodeURIComponent(key)}` : "";
+  return `${wsBase}/ws/GetSyncMsg${suffix}`;
+}
+
+export async function loadBotConfig(overrides = {}) {
+  await loadEnv();
+
+  const env = { ...process.env, ...overrides };
+  const wechatPadUrl = (env.WECHAT_PAD_URL || "").trim().replace(/\/+$/, "");
+  const wechatPadKey = (env.WECHAT_PAD_KEY || "").trim();
+  const rawMode = (env.WECHAT_MODE || (wechatPadUrl && wechatPadKey ? "ws" : "off"))
+    .trim()
+    .toLowerCase();
+
+  return {
+    port: parseNumber(env.BOT_PORT, 3457),
+    host: (env.BOT_HOST || "0.0.0.0").trim(),
+    dbPath: (env.BOT_DB_PATH || resolveDefaultDbPath()).trim(),
+    monitorDataPath: (
+      env.MONITOR_DATA_PATH || path.join(REPO_ROOT, "docs", "data", "latest.json")
+    ).trim(),
+    defaultMarginFactor: parseNumber(env.BOT_DEFAULT_MARGIN, 1.17),
+    platformFeeRate: parseNumber(env.BOT_PLATFORM_FEE_RATE, 0.016),
+    allowedGroups: parseList(env.BOT_ALLOWED_GROUPS),
+    allowPrivate: parseBool(env.BOT_ALLOW_PRIVATE, true),
+    requireAtInGroup: parseBool(env.BOT_REQUIRE_AT_IN_GROUP, false),
+    consoleToken: (env.BOT_CONSOLE_TOKEN || "").trim(),
+    minSendIntervalMs: Math.max(300, parseNumber(env.BOT_MIN_SEND_INTERVAL_MS, 1200)),
+    ignoreOlderThanSec: Math.max(10, parseNumber(env.BOT_IGNORE_OLDER_SEC, 90)),
+    wechat: {
+      mode: ["ws", "webhook", "both", "off"].includes(rawMode) ? rawMode : "off",
+      padUrl: wechatPadUrl,
+      wsUrl: (env.WECHAT_PAD_WS_URL || buildDefaultWsUrl(wechatPadUrl, wechatPadKey)).trim(),
+      key: wechatPadKey,
+      sendPath: (env.WECHAT_SEND_PATH || "/message/SendTextMessage").trim(),
+      sendFormat: (env.WECHAT_SEND_FORMAT || "msg_item").trim().toLowerCase(),
+      botWxid: (env.WECHAT_BOT_WXID || "").trim(),
+      botName: (env.WECHAT_BOT_NAME || "").trim(),
+      heartbeatMs: Math.max(10000, parseNumber(env.WECHAT_HEARTBEAT_MS, 30000)),
+    },
+  };
+}

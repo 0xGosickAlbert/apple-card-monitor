@@ -36,3 +36,27 @@ services:
     ports:
       - "3456:3456"
       - "6080:6080"
+
+  # 礼品卡库存 & 监控联动微信机器人（零外部依赖，SQLite 单文件持久化）
+  bot:
+    build:
+      context: ./repo
+      dockerfile: bot/Dockerfile
+    container_name: card-monitor-bot
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      - BOT_PORT=3457
+      - BOT_DB_PATH=/data/inventory.db
+      - MONITOR_DATA_PATH=/monitor-data/latest.json
+      # 接入你 NAS 上的 WeChatPadPro（若在同一 Compose 中可写 http://wechatpadpro:1238，或填 NAS 局域网 IP）
+      # - WECHAT_MODE=ws
+      # - WECHAT_PAD_URL=http://192.168.1.100:1238
+      # - WECHAT_PAD_KEY=你的设备Key
+      # - BOT_ALLOWED_GROUPS=12345678900@chatroom
+    volumes:
+      - ./bot-data:/data
+      - ./repo/docs/data:/monitor-data:ro
+    ports:
+      - "3457:3457"

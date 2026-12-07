@@ -10,6 +10,8 @@
     "collect:all": "node scripts/sync-browser.mjs",
     "check:alert": "node scripts/alerts.mjs",
     "test:alert": "node scripts/alerts.mjs --test",
-    "start": "node scripts/serve.mjs"
+    "start": "node scripts/serve.mjs",
+    "bot": "node --no-warnings=ExperimentalWarning bot/server.mjs",
+    "test:bot": "node --no-warnings=ExperimentalWarning bot/test.mjs"
   }
 }
