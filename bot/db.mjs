@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -6,19 +7,128 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function makeBatchId() {
-  const d = new Date();
-  const pad = (n, w = 2) => String(n).padStart(w, "0");
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  const rand = Math.random().toString(36).slice(2, 5).toUpperCase();
-  return `EX-${stamp}-${rand}`;
+/**
+ * 格式化北京时间（Asia/Shanghai）日期与时间戳，确保日志与按日/按月统计符合中国时区
+ */
+export function getShanghaiTimeParts(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  const date = `${map.year}-${map.month}-${map.day}`;
+  const month = `${map.year}-${map.month}`;
+  const dateTime = `${date} ${map.hour}:${map.minute}:${map.second}`;
+  return { date, month, dateTime };
 }
+
+function csvCell(val) {
+  const s = val === null || val === undefined ? "" : String(val);
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function csvLine(fields) {
+  return fields.map(csvCell).join(",") + "\r\n";
+}
+
+function maskCode(code) {
+  const s = String(code || "");
+  if (s.length <= 6) return "******";
+  return `${s.slice(0, 3)}****${s.slice(-4)}`;
+}
+
+function random12Digits() {
+  let out = "";
+  for (let i = 0; i < 12; i++) {
+    out += String(crypto.randomInt(0, 10));
+  }
+  return out;
+}
+
+const ORDER_BOOK_HEADERS = [
+  "北京时间",
+  "日期",
+  "月份",
+  "订单编号",
+  "操作类型",
+  "系列",
+  "国家",
+  "面值",
+  "货币",
+  "数量",
+  "卡密摘要",
+  "单张成本(¥)",
+  "总成本(¥)",
+  "参考售价(¥)",
+  "预计净利(¥)",
+  "渠道",
+  "备注",
+  "记录客服",
+  "来源会话",
+];
+
+const LEDGER_HEADERS = [
+  "北京时间",
+  "日期",
+  "月份",
+  "订单编号",
+  "操作类型",
+  "系列",
+  "国家",
+  "面值",
+  "货币",
+  "卡片ID",
+  "卡密脱敏",
+  "单张成本(¥)",
+  "参考售价(¥)",
+  "预计净利(¥)",
+  "渠道",
+  "备注",
+  "记录客服",
+  "来源会话",
+];
+
+const STATS_HEADERS = [
+  "月份",
+  "系列",
+  "国家",
+  "面值",
+  "货币",
+  "入库张数",
+  "出库张数",
+  "退回张数",
+  "作废张数",
+  "当前在库余量",
+  "入库总成本(¥)",
+  "出库参考额(¥)",
+];
+
+const ACTION_LABEL = {
+  in: "入库",
+  out: "出库",
+  return: "退回",
+  void: "作废",
+};
 
 export class InventoryDB {
   constructor(dbPath) {
     this.dbPath = dbPath;
+    this.logsDir = null;
     if (dbPath !== ":memory:") {
-      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+      const dataDir = path.dirname(dbPath);
+      fs.mkdirSync(dataDir, { recursive: true });
+      this.logsDir = path.join(dataDir, "logs");
+      fs.mkdirSync(path.join(this.logsDir, "daily"), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
     this.init();
@@ -47,7 +157,8 @@ export class InventoryDB {
         extracted_by TEXT NOT NULL DEFAULT '',
         extract_note TEXT NOT NULL DEFAULT '',
         extract_batch TEXT NOT NULL DEFAULT '',
-        sold_price_cny REAL
+        sold_price_cny REAL,
+        order_no TEXT NOT NULL DEFAULT ''
       );
 
       CREATE INDEX IF NOT EXISTS idx_cards_lookup
@@ -80,7 +191,331 @@ export class InventoryDB {
         value TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS order_book (
+        order_no TEXT PRIMARY KEY,
+        action TEXT NOT NULL,
+        brand TEXT NOT NULL,
+        country TEXT NOT NULL,
+        face_value REAL NOT NULL,
+        currency TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        card_ids TEXT NOT NULL DEFAULT '[]',
+        codes_summary TEXT NOT NULL DEFAULT '',
+        cost_cny REAL,
+        total_cost_cny REAL,
+        ref_price_cny REAL,
+        profit_cny REAL,
+        source TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        actor TEXT NOT NULL DEFAULT '',
+        chat_id TEXT NOT NULL DEFAULT '',
+        event_date TEXT NOT NULL,
+        event_month TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_order_book_date
+        ON order_book (event_date, country, face_value);
+
+      CREATE INDEX IF NOT EXISTS idx_order_book_month
+        ON order_book (event_month, country, face_value);
+
+      CREATE TABLE IF NOT EXISTS stock_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_no TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        event_date TEXT NOT NULL,
+        event_month TEXT NOT NULL,
+        brand TEXT NOT NULL,
+        country TEXT NOT NULL,
+        face_value REAL NOT NULL,
+        currency TEXT NOT NULL,
+        card_id INTEGER,
+        code_masked TEXT NOT NULL DEFAULT '',
+        cost_cny REAL,
+        ref_price_cny REAL,
+        profit_cny REAL,
+        source TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        actor TEXT NOT NULL DEFAULT '',
+        chat_id TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_events_date_country
+        ON stock_events (event_date, country, face_value);
+
+      CREATE INDEX IF NOT EXISTS idx_events_month_country
+        ON stock_events (event_month, country, face_value);
+
+      CREATE INDEX IF NOT EXISTS idx_events_order
+        ON stock_events (order_no);
     `);
+
+    // 兼容存量旧表：若旧库 cards 缺少 order_no 字段，无痛自动迁移
+    const cols = this.db.prepare(`PRAGMA table_info(cards)`).all();
+    if (!cols.some((c) => c.name === "order_no")) {
+      this.db.exec(`ALTER TABLE cards ADD COLUMN order_no TEXT NOT NULL DEFAULT ''`);
+    }
+
+    // 启动时确保 CSV 表头和汇总文件存在，方便用户直接在 NAS 文件管理查看
+    if (this.logsDir) {
+      this._ensureCsvHeader(path.join(this.logsDir, "order_book.csv"), ORDER_BOOK_HEADERS);
+      this._ensureCsvHeader(path.join(this.logsDir, "stock_ledger.csv"), LEDGER_HEADERS);
+      this._rewriteStatsSummaryCsv();
+    }
+  }
+
+  _ensureCsvHeader(filePath, headers) {
+    if (!fs.existsSync(filePath)) {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, "\uFEFF" + csvLine(headers), "utf8");
+    }
+  }
+
+  _appendCsvRow(filePath, headers, rowFields) {
+    if (!this.logsDir) return;
+    try {
+      this._ensureCsvHeader(filePath, headers);
+      fs.appendFileSync(filePath, csvLine(rowFields), "utf8");
+    } catch (err) {
+      console.warn(`⚠️ 写入本地日志 CSV 失败 (${filePath}):`, err.message);
+    }
+  }
+
+  /**
+   * 生成全库不重复的订单编号：LK + 12位随机数字
+   */
+  generateOrderNo() {
+    const existsStmt = this.db.prepare(`SELECT 1 FROM order_book WHERE order_no = ?`);
+    for (let i = 0; i < 32; i++) {
+      const candidate = `LK${random12Digits()}`;
+      if (!existsStmt.get(candidate)) {
+        return candidate;
+      }
+    }
+    throw new Error("生成唯一订单号失败，请重试");
+  }
+
+  _recordOrderAndEvents({
+    orderNo,
+    action,
+    brand,
+    country,
+    faceValue,
+    currency,
+    cards,
+    costCny = null,
+    refPriceCny = null,
+    profitCny = null,
+    source = "",
+    note = "",
+    actor = "",
+    chatId = "",
+    ts = nowIso(),
+  }) {
+    const sh = getShanghaiTimeParts(ts);
+    const qty = cards.length;
+    const cardIds = cards.map((c) => c.id);
+    const maskedList = cards.map((c) => maskCode(c.code));
+    const codesSummary =
+      maskedList.length <= 3
+        ? maskedList.join(" / ")
+        : `${maskedList.slice(0, 2).join(" / ")} 等共${maskedList.length}张`;
+
+    let totalCostCny = null;
+    if (action === "in") {
+      totalCostCny = costCny !== null ? Number((costCny * qty).toFixed(2)) : null;
+    } else {
+      const costed = cards.filter((c) => c.cost_cny !== null && c.cost_cny !== undefined);
+      if (costed.length > 0) {
+        totalCostCny = Number(costed.reduce((s, c) => s + Number(c.cost_cny), 0).toFixed(2));
+      }
+    }
+
+    const avgUnitCost =
+      costCny !== null
+        ? costCny
+        : totalCostCny !== null && qty > 0
+          ? Number((totalCostCny / qty).toFixed(2))
+          : null;
+
+    this.db
+      .prepare(
+        `INSERT INTO order_book (
+          order_no, action, brand, country, face_value, currency, quantity,
+          card_ids, codes_summary, cost_cny, total_cost_cny, ref_price_cny, profit_cny,
+          source, note, actor, chat_id, event_date, event_month, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        orderNo,
+        action,
+        brand,
+        country,
+        Number(faceValue),
+        currency,
+        qty,
+        JSON.stringify(cardIds),
+        codesSummary,
+        avgUnitCost,
+        totalCostCny,
+        refPriceCny,
+        profitCny,
+        source,
+        note,
+        actor,
+        chatId,
+        sh.date,
+        sh.month,
+        ts
+      );
+
+    const evStmt = this.db.prepare(
+      `INSERT INTO stock_events (
+        order_no, event_type, event_date, event_month,
+        brand, country, face_value, currency,
+        card_id, code_masked, cost_cny, ref_price_cny, profit_cny,
+        source, note, actor, chat_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    const perCardProfit = profitCny !== null && qty > 0 ? Number((profitCny / qty).toFixed(2)) : null;
+    const ledgerRows = [];
+    for (const c of cards) {
+      const cCost =
+        c.cost_cny !== undefined && c.cost_cny !== null ? Number(c.cost_cny) : costCny;
+      const cMasked = maskCode(c.code);
+      evStmt.run(
+        orderNo,
+        action,
+        sh.date,
+        sh.month,
+        brand,
+        country,
+        Number(faceValue),
+        currency,
+        c.id,
+        cMasked,
+        cCost,
+        refPriceCny,
+        perCardProfit,
+        source || c.source || "",
+        note || c.note || "",
+        actor,
+        chatId,
+        ts
+      );
+      ledgerRows.push([
+        sh.dateTime,
+        sh.date,
+        sh.month,
+        orderNo,
+        ACTION_LABEL[action] || action,
+        brand,
+        country,
+        Number(faceValue),
+        currency,
+        c.id,
+        cMasked,
+        cCost ?? "",
+        refPriceCny ?? "",
+        perCardProfit ?? "",
+        source || c.source || "",
+        note || c.note || "",
+        actor,
+        chatId,
+      ]);
+    }
+
+    const orderCsvRow = [
+      sh.dateTime,
+      sh.date,
+      sh.month,
+      orderNo,
+      ACTION_LABEL[action] || action,
+      brand,
+      country,
+      Number(faceValue),
+      currency,
+      qty,
+      codesSummary,
+      avgUnitCost ?? "",
+      totalCostCny ?? "",
+      refPriceCny ?? "",
+      profitCny ?? "",
+      source,
+      note,
+      actor,
+      chatId,
+    ];
+
+    return { sh, orderCsvRow, ledgerRows };
+  }
+
+  _flushCsvArtifacts({ sh, orderCsvRow, ledgerRows }) {
+    if (!this.logsDir) return;
+    this._appendCsvRow(path.join(this.logsDir, "order_book.csv"), ORDER_BOOK_HEADERS, orderCsvRow);
+    const ledgerPath = path.join(this.logsDir, "stock_ledger.csv");
+    const dailyPath = path.join(this.logsDir, "daily", `${sh.date}.csv`);
+    for (const row of ledgerRows) {
+      this._appendCsvRow(ledgerPath, LEDGER_HEADERS, row);
+      this._appendCsvRow(dailyPath, LEDGER_HEADERS, row);
+    }
+    this._rewriteStatsSummaryCsv();
+  }
+
+  _rewriteStatsSummaryCsv() {
+    if (!this.logsDir) return;
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT
+            event_month AS month,
+            brand,
+            country,
+            face_value AS faceValue,
+            currency,
+            SUM(CASE WHEN event_type = 'in' THEN 1 ELSE 0 END) AS inCount,
+            SUM(CASE WHEN event_type = 'out' THEN 1 ELSE 0 END) AS outCount,
+            SUM(CASE WHEN event_type = 'return' THEN 1 ELSE 0 END) AS returnCount,
+            SUM(CASE WHEN event_type = 'void' THEN 1 ELSE 0 END) AS voidCount,
+            SUM(CASE WHEN event_type = 'in' THEN COALESCE(cost_cny, 0) ELSE 0 END) AS inCostCny,
+            SUM(CASE WHEN event_type = 'out' THEN COALESCE(ref_price_cny, 0) ELSE 0 END) AS outRefCny
+          FROM stock_events
+          GROUP BY event_month, brand, country, face_value, currency
+          ORDER BY event_month DESC, brand ASC, country ASC, face_value ASC`
+        )
+        .all();
+
+      const availMap = new Map();
+      for (const s of this.getInventorySummary()) {
+        availMap.set(`${s.brand}|${s.country}|${Number(s.faceValue)}`, Number(s.count));
+      }
+
+      let content = "\uFEFF" + csvLine(STATS_HEADERS);
+      for (const r of rows) {
+        const curAvail = availMap.get(`${r.brand}|${r.country}|${Number(r.faceValue)}`) || 0;
+        content += csvLine([
+          r.month,
+          r.brand,
+          r.country,
+          Number(r.faceValue),
+          r.currency,
+          Number(r.inCount || 0),
+          Number(r.outCount || 0),
+          Number(r.returnCount || 0),
+          Number(r.voidCount || 0),
+          curAvail,
+          Number(r.inCostCny || 0).toFixed(2),
+          Number(r.outRefCny || 0).toFixed(2),
+        ]);
+      }
+      fs.writeFileSync(path.join(this.logsDir, "stats_summary.csv"), content, "utf8");
+    } catch (err) {
+      console.warn("⚠️ 更新 stats_summary.csv 失败:", err.message);
+    }
   }
 
   getSetting(key, fallback = null) {
@@ -113,7 +548,7 @@ export class InventoryDB {
   }
 
   /**
-   * 单张或批量入库（事务原子去重）
+   * 单张或批量入库（事务原子去重 + 生成唯一 LK 订单号 + 落盘 CSV 日志）
    */
   addCards({
     brand,
@@ -145,15 +580,19 @@ export class InventoryDB {
 
     const inserted = [];
     const ts = nowIso();
+    let orderNo = "";
+    let csvPayload = null;
+
     const insertStmt = this.db.prepare(`
       INSERT OR IGNORE INTO cards
-        (brand, country, face_value, currency, code, cost_cny, cost_usd, source, note, status, created_by, created_at)
+        (brand, country, face_value, currency, code, cost_cny, cost_usd, source, note, status, created_by, created_at, order_no)
       VALUES
-        (?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', ?, ?)
+        (?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?)
     `);
 
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      const tentativeOrderNo = this.generateOrderNo();
       for (const code of cleanedCodes) {
         const res = insertStmt.run(
           brand,
@@ -166,22 +605,47 @@ export class InventoryDB {
           source,
           note,
           actor,
-          ts
+          ts,
+          tentativeOrderNo
         );
         if (Number(res.changes) > 0) {
-          inserted.push({ id: Number(res.lastInsertRowid), code });
+          inserted.push({
+            id: Number(res.lastInsertRowid),
+            code,
+            cost_cny: costCny,
+            source,
+            note,
+          });
         } else {
           duplicates.push(code);
         }
       }
 
       if (inserted.length > 0) {
+        orderNo = tentativeOrderNo;
+        csvPayload = this._recordOrderAndEvents({
+          orderNo,
+          action: "in",
+          brand,
+          country,
+          faceValue,
+          currency,
+          cards: inserted,
+          costCny,
+          source,
+          note,
+          actor,
+          chatId,
+          ts,
+        });
+
         this.logOp({
           action: "stock_in",
           actor,
           chatId,
-          summary: `入库 ${brand}/${country} ${faceValue} ${currency} × ${inserted.length}`,
+          summary: `入库 ${country} ${faceValue} ${currency} × ${inserted.length}（单号 ${orderNo}）`,
           detail: JSON.stringify({
+            orderNo,
             ids: inserted.map((x) => x.id),
             costCny,
             costUsd,
@@ -192,12 +656,20 @@ export class InventoryDB {
       }
       this.db.exec("COMMIT");
     } catch (err) {
-      this.db.exec("ROLLBACK");
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // ignore
+      }
       throw err;
     }
 
+    if (csvPayload) {
+      this._flushCsvArtifacts(csvPayload);
+    }
+
     const skuStats = this.getSkuStats(brand, country, faceValue);
-    return { inserted, duplicates, skuStats };
+    return { orderNo, inserted, duplicates, skuStats };
   }
 
   /**
@@ -262,16 +734,20 @@ export class InventoryDB {
     return {
       count: Number(row?.count || 0),
       costCount: Number(row?.costCount || 0),
-      avgCostCny: row?.avgCostCny !== null && row?.avgCostCny !== undefined ? Number(row.avgCostCny) : null,
+      avgCostCny:
+        row?.avgCostCny !== null && row?.avgCostCny !== undefined ? Number(row.avgCostCny) : null,
       totalCostCny: Number(row?.totalCostCny || 0),
-      avgCostUsd: row?.avgCostUsd !== null && row?.avgCostUsd !== undefined ? Number(row.avgCostUsd) : null,
-      minCostCny: row?.minCostCny !== null && row?.minCostCny !== undefined ? Number(row.minCostCny) : null,
-      maxCostCny: row?.maxCostCny !== null && row?.maxCostCny !== undefined ? Number(row.maxCostCny) : null,
+      avgCostUsd:
+        row?.avgCostUsd !== null && row?.avgCostUsd !== undefined ? Number(row.avgCostUsd) : null,
+      minCostCny:
+        row?.minCostCny !== null && row?.minCostCny !== undefined ? Number(row.minCostCny) : null,
+      maxCostCny:
+        row?.maxCostCny !== null && row?.maxCostCny !== undefined ? Number(row.maxCostCny) : null,
     };
   }
 
   /**
-   * 原子 FIFO 提取出库（防止并发重发同一张卡）
+   * 原子 FIFO 提取出库（防止并发重发同一张卡 + 绑定唯一 LK 订单号 + 落盘 CSV 日志）
    */
   extractCards({
     brand,
@@ -282,8 +758,12 @@ export class InventoryDB {
     chatId = "",
     note = "",
     refPriceCny = null,
+    platformFeeRate = 0.016,
   }) {
     const qty = Math.max(1, Math.floor(Number(quantity) || 1));
+    let csvPayload = null;
+    let result = null;
+
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const availRow = this.db
@@ -316,7 +796,7 @@ export class InventoryDB {
         )
         .all(brand, country, Number(faceValue), qty);
 
-      const batchId = makeBatchId();
+      const orderNo = this.generateOrderNo();
       const ts = nowIso();
       const updStmt = this.db.prepare(
         `UPDATE cards
@@ -330,30 +810,57 @@ export class InventoryDB {
       );
 
       for (const card of picked) {
-        const res = updStmt.run(ts, actor, note, batchId, refPriceCny, card.id);
+        const res = updStmt.run(ts, actor, note, orderNo, refPriceCny, card.id);
         if (Number(res.changes) !== 1) {
           throw new Error(`并发冲突：卡片 #${card.id} 状态已变更`);
         }
       }
+
+      // 若全部已录成本且有参考售价，计算预计净利写入台账
+      let profitCny = null;
+      const costed = picked.filter((c) => c.cost_cny !== null && c.cost_cny !== undefined);
+      if (costed.length === picked.length && refPriceCny !== null) {
+        const totalCost = costed.reduce((s, c) => s + Number(c.cost_cny), 0);
+        const totalRev = Number(refPriceCny) * picked.length;
+        profitCny = Number((totalRev - totalCost - totalRev * platformFeeRate).toFixed(2));
+      }
+
+      csvPayload = this._recordOrderAndEvents({
+        orderNo,
+        action: "out",
+        brand,
+        country,
+        faceValue,
+        currency: picked[0].currency,
+        cards: picked,
+        refPriceCny,
+        profitCny,
+        note,
+        actor,
+        chatId,
+        ts,
+      });
 
       const remaining = availableCount - picked.length;
       this.logOp({
         action: "extract",
         actor,
         chatId,
-        summary: `提取 ${brand}/${country} ${faceValue} × ${picked.length}（批次 ${batchId}）`,
+        summary: `出库 ${country} ${faceValue} ${picked[0].currency} × ${picked.length}（单号 ${orderNo}）`,
         detail: JSON.stringify({
-          batchId,
+          orderNo,
           ids: picked.map((c) => c.id),
           note,
           refPriceCny,
+          profitCny,
         }),
       });
 
       this.db.exec("COMMIT");
-      return {
+      result = {
         ok: true,
-        batchId,
+        orderNo,
+        batchId: orderNo,
         cards: picked,
         remaining,
       };
@@ -365,14 +872,22 @@ export class InventoryDB {
       }
       throw err;
     }
+
+    if (csvPayload) {
+      this._flushCsvArtifacts(csvPayload);
+    }
+    return result;
   }
 
   /**
-   * 退回已提取的卡到可售库存：支持 卡片ID(#12/12)、批次号(EX-...)、完整卡密或后4~8位尾号
+   * 退回已提取的卡到可售库存：支持 订单号(LK... / EX-...)、卡片ID(#12/12)、完整卡密或后4~8位尾号
    */
   returnCards({ identifier, actor = "", chatId = "" }) {
     const raw = String(identifier || "").trim();
     if (!raw) return { ok: false, reason: "empty" };
+
+    let csvPayload = null;
+    let result = null;
 
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -382,9 +897,11 @@ export class InventoryDB {
         matches = this.db
           .prepare(`SELECT * FROM cards WHERE id = ? AND status = 'extracted'`)
           .all(Number(idMatch[1]));
-      } else if (/^EX-/i.test(raw)) {
+      } else if (/^(?:LK\d{12}|EX-)/i.test(raw)) {
         matches = this.db
-          .prepare(`SELECT * FROM cards WHERE UPPER(extract_batch) = UPPER(?) AND status = 'extracted' ORDER BY id ASC`)
+          .prepare(
+            `SELECT * FROM cards WHERE UPPER(extract_batch) = UPPER(?) AND status = 'extracted' ORDER BY id ASC`
+          )
           .all(raw);
       } else {
         matches = this.db
@@ -392,7 +909,9 @@ export class InventoryDB {
           .all(raw);
         if (!matches.length && raw.length >= 4) {
           matches = this.db
-            .prepare(`SELECT * FROM cards WHERE status = 'extracted' AND code LIKE ? ORDER BY id DESC LIMIT 6`)
+            .prepare(
+              `SELECT * FROM cards WHERE status = 'extracted' AND code LIKE ? ORDER BY id DESC LIMIT 6`
+            )
             .all(`%${raw}`);
           if (matches.length > 1) {
             this.db.exec("ROLLBACK");
@@ -420,16 +939,32 @@ export class InventoryDB {
         upd.run(c.id);
       }
 
+      const orderNo = this.generateOrderNo();
+      const first = matches[0];
+      csvPayload = this._recordOrderAndEvents({
+        orderNo,
+        action: "return",
+        brand: first.brand,
+        country: first.country,
+        faceValue: first.face_value,
+        currency: first.currency,
+        cards: matches,
+        note: `原单:${raw}`,
+        actor,
+        chatId,
+      });
+
       this.logOp({
         action: "return",
         actor,
         chatId,
-        summary: `退回库存 ${matches.length} 张（标识 ${raw}）`,
-        detail: JSON.stringify({ ids: matches.map((c) => c.id) }),
+        summary: `退回库存 ${matches.length} 张（原标识 ${raw}，新单号 ${orderNo}）`,
+        detail: JSON.stringify({ orderNo, ref: raw, ids: matches.map((c) => c.id) }),
       });
 
       this.db.exec("COMMIT");
-      return { ok: true, cards: matches };
+      const skuStats = this.getSkuStats(first.brand, first.country, first.face_value);
+      result = { ok: true, orderNo, cards: matches, remaining: skuStats.count };
     } catch (err) {
       try {
         this.db.exec("ROLLBACK");
@@ -438,6 +973,11 @@ export class InventoryDB {
       }
       throw err;
     }
+
+    if (csvPayload) {
+      this._flushCsvArtifacts(csvPayload);
+    }
+    return result;
   }
 
   /**
@@ -446,6 +986,9 @@ export class InventoryDB {
   voidCard({ identifier, actor = "", chatId = "", note = "" }) {
     const raw = String(identifier || "").trim();
     if (!raw) return { ok: false, reason: "empty" };
+
+    let csvPayload = null;
+    let result = null;
 
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -466,21 +1009,40 @@ export class InventoryDB {
         return { ok: false, reason: "not_found" };
       }
 
-      const mergedNote = note ? (card.note ? `${card.note} | 作废:${note}` : `作废:${note}`) : card.note;
+      const mergedNote = note
+        ? card.note
+          ? `${card.note} | 作废:${note}`
+          : `作废:${note}`
+        : card.note;
       this.db
         .prepare(`UPDATE cards SET status = 'void', note = ? WHERE id = ?`)
         .run(mergedNote, card.id);
+
+      const orderNo = this.generateOrderNo();
+      csvPayload = this._recordOrderAndEvents({
+        orderNo,
+        action: "void",
+        brand: card.brand,
+        country: card.country,
+        faceValue: card.face_value,
+        currency: card.currency,
+        cards: [card],
+        note,
+        actor,
+        chatId,
+      });
 
       this.logOp({
         action: "void",
         actor,
         chatId,
-        summary: `作废卡片 #${card.id} (${card.brand}/${card.country} ${card.face_value})`,
-        detail: JSON.stringify({ id: card.id, note }),
+        summary: `作废卡片 #${card.id} (${card.country} ${card.face_value}，单号 ${orderNo})`,
+        detail: JSON.stringify({ orderNo, id: card.id, note }),
       });
 
       this.db.exec("COMMIT");
-      return { ok: true, card };
+      const skuStats = this.getSkuStats(card.brand, card.country, card.face_value);
+      result = { ok: true, orderNo, card, remaining: skuStats.count };
     } catch (err) {
       try {
         this.db.exec("ROLLBACK");
@@ -489,9 +1051,205 @@ export class InventoryDB {
       }
       throw err;
     }
+
+    if (csvPayload) {
+      this._flushCsvArtifacts(csvPayload);
+    }
+    return result;
   }
 
-  listCards({ status = "available", brand = null, country = null, faceValue = null, limit = 100 } = {}) {
+  /**
+   * 按订单编号查询订单簿详情
+   */
+  getOrderByNo(orderNo) {
+    const clean = String(orderNo || "").trim().toUpperCase();
+    if (!clean) return null;
+    return (
+      this.db.prepare(`SELECT * FROM order_book WHERE UPPER(order_no) = ?`).get(clean) || null
+    );
+  }
+
+  /**
+   * 查询订单簿列表
+   */
+  listOrders({ limit = 50, action = null, country = null, dateFrom = null, dateTo = null } = {}) {
+    const conds = [];
+    const params = [];
+    if (action) {
+      conds.push("action = ?");
+      params.push(action);
+    }
+    if (country) {
+      conds.push("country = ?");
+      params.push(country.toUpperCase());
+    }
+    if (dateFrom) {
+      conds.push("event_date >= ?");
+      params.push(dateFrom);
+    }
+    if (dateTo) {
+      conds.push("event_date <= ?");
+      params.push(dateTo);
+    }
+    const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+    const lim = Math.min(200, Math.max(1, Number(limit) || 50));
+    params.push(lim);
+    return this.db
+      .prepare(`SELECT * FROM order_book ${where} ORDER BY created_at DESC LIMIT ?`)
+      .all(...params);
+  }
+
+  /**
+   * 按时间范围、国家、面值聚合统计进出库明细与当前余量
+   */
+  getStockStats({
+    dateFrom = null,
+    dateTo = null,
+    month = null,
+    brand = null,
+    country = null,
+    faceValue = null,
+  } = {}) {
+    const conds = [];
+    const params = [];
+    if (dateFrom) {
+      conds.push("event_date >= ?");
+      params.push(dateFrom);
+    }
+    if (dateTo) {
+      conds.push("event_date <= ?");
+      params.push(dateTo);
+    }
+    if (month) {
+      conds.push("event_month = ?");
+      params.push(month);
+    }
+    if (brand) {
+      conds.push("brand = ?");
+      params.push(brand);
+    }
+    if (country) {
+      conds.push("country = ?");
+      params.push(country.toUpperCase());
+    }
+    if (faceValue !== null && faceValue !== undefined) {
+      conds.push("ABS(face_value - ?) < 1e-6");
+      params.push(Number(faceValue));
+    }
+
+    const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT
+          brand,
+          country,
+          face_value AS faceValue,
+          currency,
+          SUM(CASE WHEN event_type = 'in' THEN 1 ELSE 0 END) AS inCount,
+          SUM(CASE WHEN event_type = 'out' THEN 1 ELSE 0 END) AS outCount,
+          SUM(CASE WHEN event_type = 'return' THEN 1 ELSE 0 END) AS returnCount,
+          SUM(CASE WHEN event_type = 'void' THEN 1 ELSE 0 END) AS voidCount,
+          SUM(CASE WHEN event_type = 'in' THEN COALESCE(cost_cny, 0) ELSE 0 END) AS inCostCny,
+          SUM(CASE WHEN event_type = 'out' THEN COALESCE(ref_price_cny, 0) ELSE 0 END) AS outRefCny,
+          SUM(CASE WHEN event_type = 'out' THEN COALESCE(profit_cny, 0) ELSE 0 END) AS outProfitCny
+        FROM stock_events
+        ${where}
+        GROUP BY brand, country, face_value, currency
+        ORDER BY country ASC, face_value ASC`
+      )
+      .all(...params);
+
+    const invRows = this.getInventorySummary({ brand, country, faceValue });
+    const availMap = new Map();
+    for (const s of invRows) {
+      availMap.set(`${s.brand}|${s.country}|${Number(s.faceValue)}`, Number(s.count));
+    }
+
+    const items = rows.map((r) => ({
+      brand: r.brand,
+      country: r.country,
+      faceValue: Number(r.faceValue),
+      currency: r.currency,
+      inCount: Number(r.inCount || 0),
+      outCount: Number(r.outCount || 0),
+      returnCount: Number(r.returnCount || 0),
+      voidCount: Number(r.voidCount || 0),
+      currentStock: availMap.get(`${r.brand}|${r.country}|${Number(r.faceValue)}`) || 0,
+      inCostCny: Number(Number(r.inCostCny || 0).toFixed(2)),
+      outRefCny: Number(Number(r.outRefCny || 0).toFixed(2)),
+      outProfitCny: Number(Number(r.outProfitCny || 0).toFixed(2)),
+    }));
+
+    const totals = items.reduce(
+      (acc, it) => {
+        acc.inCount += it.inCount;
+        acc.outCount += it.outCount;
+        acc.returnCount += it.returnCount;
+        acc.voidCount += it.voidCount;
+        acc.inCostCny += it.inCostCny;
+        acc.outRefCny += it.outRefCny;
+        acc.outProfitCny += it.outProfitCny;
+        return acc;
+      },
+      {
+        inCount: 0,
+        outCount: 0,
+        returnCount: 0,
+        voidCount: 0,
+        inCostCny: 0,
+        outRefCny: 0,
+        outProfitCny: 0,
+        currentStock: invRows.reduce((s, r) => s + Number(r.count || 0), 0),
+      }
+    );
+
+    return { items, totals };
+  }
+
+  /**
+   * 按日趋势统计（用于时间维度查看）
+   */
+  getDailyStats({ dateFrom = null, dateTo = null, country = null, limit = 30 } = {}) {
+    const conds = [];
+    const params = [];
+    if (dateFrom) {
+      conds.push("event_date >= ?");
+      params.push(dateFrom);
+    }
+    if (dateTo) {
+      conds.push("event_date <= ?");
+      params.push(dateTo);
+    }
+    if (country) {
+      conds.push("country = ?");
+      params.push(country.toUpperCase());
+    }
+    const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+    params.push(Math.min(90, Math.max(1, Number(limit) || 30)));
+    return this.db
+      .prepare(
+        `SELECT
+          event_date AS date,
+          SUM(CASE WHEN event_type = 'in' THEN 1 ELSE 0 END) AS inCount,
+          SUM(CASE WHEN event_type = 'out' THEN 1 ELSE 0 END) AS outCount,
+          SUM(CASE WHEN event_type = 'return' THEN 1 ELSE 0 END) AS returnCount,
+          SUM(CASE WHEN event_type = 'void' THEN 1 ELSE 0 END) AS voidCount
+        FROM stock_events
+        ${where}
+        GROUP BY event_date
+        ORDER BY event_date DESC
+        LIMIT ?`
+      )
+      .all(...params);
+  }
+
+  listCards({
+    status = "available",
+    brand = null,
+    country = null,
+    faceValue = null,
+    limit = 100,
+  } = {}) {
     const conds = [];
     const params = [];
     if (status && status !== "all") {
@@ -529,10 +1287,19 @@ export class InventoryDB {
   }
 
   listPricingRules() {
-    return this.db.prepare(`SELECT * FROM pricing_rules ORDER BY brand ASC, country ASC`).all();
+    return this.db
+      .prepare(`SELECT * FROM pricing_rules ORDER BY brand ASC, country ASC`)
+      .all();
   }
 
-  setPricingRule({ brand, country, marginFactor = undefined, baseSite = undefined, actor = "", chatId = "" }) {
+  setPricingRule({
+    brand,
+    country,
+    marginFactor = undefined,
+    baseSite = undefined,
+    actor = "",
+    chatId = "",
+  }) {
     const key = `${brand}:${country}`;
     const existing = this.getPricingRule(brand, country);
     const nextMargin = marginFactor !== undefined ? marginFactor : existing?.margin_factor ?? null;

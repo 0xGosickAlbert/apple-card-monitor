@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Windows PC 微信 -> 飞牛 NAS 礼品卡机器人桥接脚本
+- 自动兼容微信 4.x (wxauto4 回调/轮询模式) 与微信 3.9 (wxauto 轮询模式)
+- 仅监听配置中指定的群聊/私聊，群聊默认要求 @机器人 才触发（由 NAS 统一校验）
+- 内置防重复处理、防自回循环、限频分段发送与后台心跳上报
+"""
+
+import collections
+import inspect
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+BRIDGE_VERSION = "1.1.0"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.join(BASE_DIR, "bridge_config.json")
+
+
+def load_config():
+    default_cfg = {
+        "nas_url": os.environ.get("NAS_BOT_URL", "http://127.0.0.1:3457").rstrip("/"),
+        "listen_chats": ["Card 库存管理"],
+        "private_chats": [],
+        "bot_name": "",
+        "console_token": os.environ.get("BOT_CONSOLE_TOKEN", ""),
+        "poll_interval_sec": 0.8,
+        "min_send_interval_sec": 1.2,
+    }
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8-sig") as f:
+                user_cfg = json.load(f)
+            if isinstance(user_cfg, dict):
+                default_cfg.update(user_cfg)
+        except Exception as exc:
+            print(f"[警告] 读取 {CONFIG_PATH} 失败，将使用默认配置: {exc}")
+    else:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(default_cfg, f, ensure_ascii=False, indent=2)
+        print(f"[提示] 已生成默认配置文件: {CONFIG_PATH}")
+
+    default_cfg["nas_url"] = str(default_cfg["nas_url"]).strip().rstrip("/")
+    default_cfg["listen_chats"] = [
+        str(x).strip() for x in (default_cfg.get("listen_chats") or []) if str(x).strip()
+    ]
+    default_cfg["private_chats"] = [
+        str(x).strip() for x in (default_cfg.get("private_chats") or []) if str(x).strip()
+    ]
+    return default_cfg
+
+
+def post_json(url, payload, token="", timeout=15):
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    if token:
+        headers["X-Console-Token"] = token
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw) if raw else {}
+
+
+def split_long_text(text, max_len=2000):
+    s = str(text or "")
+    if len(s) <= max_len:
+        return [s]
+    chunks = []
+    cur = ""
+    for line in s.split("\n"):
+        if cur and len(cur) + 1 + len(line) > max_len:
+            chunks.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+class WinWeChatBridge:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.wx = None
+        self.lib_name = ""
+        self.bot_name = cfg.get("bot_name", "").strip()
+        self.private_set = set(cfg.get("private_chats") or [])
+        self.all_targets = list(
+            dict.fromkeys((cfg.get("listen_chats") or []) + (cfg.get("private_chats") or []))
+        )
+
+        self._send_lock = threading.Lock()
+        self._last_sent_at = 0.0
+        self._recent_replies = collections.deque(maxlen=80)
+        self._seen_fingerprints = collections.OrderedDict()
+        self._stop_event = threading.Event()
+
+    def _import_wx(self):
+        try:
+            from wxauto4 import WeChat  # type: ignore
+
+            self.lib_name = "wxauto4"
+            return WeChat
+        except ImportError:
+            pass
+
+        try:
+            from wxauto import WeChat  # type: ignore
+
+            self.lib_name = "wxauto"
+            return WeChat
+        except ImportError:
+            print("[错误] 未检测到 wxauto4 或 wxauto，请先运行:")
+            print("       pip install -i https://pypi.tuna.tsinghua.edu.cn/simple wxauto4")
+            sys.exit(1)
+
+    def _detect_bot_name(self):
+        if self.bot_name:
+            return self.bot_name
+        for attr in ("nickname", "Nickname", "myname", "username"):
+            val = getattr(self.wx, attr, None)
+            if isinstance(val, str) and val.strip():
+                self.bot_name = val.strip()
+                return self.bot_name
+        return ""
+
+    def _extract_msg_fields(self, msg, fallback_chat=""):
+        msg_type = str(getattr(msg, "type", "") or "").strip().lower()
+        attr = str(getattr(msg, "attr", "") or "").strip().lower()
+        sender = str(
+            getattr(msg, "sender_remark", None)
+            or getattr(msg, "sender", None)
+            or getattr(msg, "sender_name", None)
+            or ""
+        ).strip()
+        content = str(getattr(msg, "content", "") or "").strip()
+        msg_id = str(getattr(msg, "id", "") or "").strip()
+        chat_name = str(fallback_chat or "").strip()
+        return {
+            "msg_id": msg_id,
+            "type": msg_type,
+            "attr": attr,
+            "sender": sender,
+            "content": content,
+            "chat_name": chat_name,
+        }
+
+    def _is_ignored_message(self, info):
+        if not info["content"]:
+            return True
+        if info["type"] in ("self", "sys", "time", "recall", "base", "tickle", "system"):
+            return True
+        if info["attr"] in ("self", "system", "time", "tickle"):
+            return True
+        sender_low = info["sender"].lower()
+        if sender_low in ("self", "sys", "system", "time", "recall"):
+            return True
+        if self.bot_name and info["sender"] == self.bot_name:
+            return True
+        # 避免自身回复内容被微信 UI 二次捕获形成死循环
+        if info["content"] in self._recent_replies:
+            return True
+        return False
+
+    def _is_duplicate(self, info):
+        now = time.time()
+        # 清理 120 秒前的去重记录
+        expired = [k for k, ts in self._seen_fingerprints.items() if now - ts > 120]
+        for k in expired:
+            self._seen_fingerprints.pop(k, None)
+
+        fp = (
+            f"id:{info['msg_id']}"
+            if info["msg_id"]
+            else f"{info['chat_name']}|{info['sender']}|{info['content']}"
+        )
+        if fp in self._seen_fingerprints:
+            return True
+        self._seen_fingerprints[fp] = now
+        if len(self._seen_fingerprints) > 1000:
+            self._seen_fingerprints.popitem(last=False)
+        return False
+
+    def _send_reply(self, chat_obj, chat_name, reply_text):
+        chunks = split_long_text(reply_text, 2000)
+        with self._send_lock:
+            for chunk in chunks:
+                wait = float(self.cfg.get("min_send_interval_sec", 1.2)) - (
+                    time.time() - self._last_sent_at
+                )
+                if wait > 0:
+                    time.sleep(wait)
+                self._recent_replies.append(chunk.strip())
+                try:
+                    if chat_obj is not None and hasattr(chat_obj, "SendMsg"):
+                        chat_obj.SendMsg(chunk)
+                    else:
+                        self.wx.SendMsg(chunk, who=chat_name)
+                except TypeError:
+                    self.wx.SendMsg(chunk, chat_name)
+                self._last_sent_at = time.time()
+
+    def handle_incoming(self, msg, chat_obj=None, chat_name_hint=""):
+        chat_name = chat_name_hint or str(getattr(chat_obj, "who", "") or "").strip()
+        info = self._extract_msg_fields(msg, fallback_chat=chat_name)
+        if self._is_ignored_message(info):
+            return
+        if self._is_duplicate(info):
+            return
+
+        is_group = info["chat_name"] not in self.private_set
+        preview = info["content"].replace("\n", " / ")[:60]
+        print(f"[收到] [{info['chat_name']}] {info['sender'] or '未知'}: {preview}")
+
+        payload = {
+            "chatId": info["chat_name"],
+            "chatName": info["chat_name"],
+            "senderId": info["sender"],
+            "senderName": info["sender"] or "群成员",
+            "text": info["content"],
+            "isGroup": is_group,
+            "botName": self.bot_name,
+        }
+        try:
+            resp = post_json(
+                f"{self.cfg['nas_url']}/api/bridge/message",
+                payload,
+                token=self.cfg.get("console_token", ""),
+                timeout=15,
+            )
+            reply = str(resp.get("reply") or "").strip()
+            if reply:
+                self._send_reply(chat_obj, info["chat_name"], reply)
+                print(f"[回复] [{info['chat_name']}] 已发送 ({len(reply)} 字)")
+        except Exception as exc:
+            print(f"[错误] 转发消息到 NAS 失败: {exc}")
+
+    def _heartbeat_loop(self):
+        host = socket.gethostname()
+        while not self._stop_event.is_set():
+            try:
+                post_json(
+                    f"{self.cfg['nas_url']}/api/bridge/heartbeat",
+                    {
+                        "botName": self.bot_name,
+                        "listenChats": self.all_targets,
+                        "libName": self.lib_name,
+                        "hostName": host,
+                        "version": BRIDGE_VERSION,
+                    },
+                    token=self.cfg.get("console_token", ""),
+                    timeout=8,
+                )
+            except Exception as exc:
+                print(f"[心跳失败] 无法连接 NAS ({self.cfg['nas_url']}): {exc}")
+            self._stop_event.wait(20)
+
+    def run(self):
+        if not self.all_targets:
+            print("[错误] bridge_config.json 中 listen_chats 不能为空，请至少填写一个群名。")
+            sys.exit(1)
+
+        # 先检查 NAS 连通性
+        try:
+            with urllib.request.urlopen(f"{self.cfg['nas_url']}/health", timeout=8) as r:
+                h = json.loads(r.read().decode("utf-8", errors="replace"))
+            print(f"[NAS] 连接正常: {self.cfg['nas_url']} (当前在库 {h.get('totalCards', 0)} 张)")
+        except Exception as exc:
+            print(f"[警告] 暂无法连上 NAS ({self.cfg['nas_url']}): {exc}")
+            print("       请确认飞牛 IP 与端口 3457 可在当前 Win10 虚拟机访问。")
+
+        WeChat = self._import_wx()
+        print(f"[微信] 正在接管已登录的 PC 微信窗口 (驱动: {self.lib_name})...")
+        self.wx = WeChat()
+        self._detect_bot_name()
+        print(f"[微信] 已连接小号: {self.bot_name or '(未自动识别昵称，请确认群内 @ 触发)'}")
+
+        # 启动后台心跳线程
+        t = threading.Thread(target=self._heartbeat_loop, daemon=True)
+        t.start()
+
+        sig = inspect.signature(self.wx.AddListenChat)
+        has_callback = "callback" in sig.parameters
+
+        if has_callback:
+            print(f"[模式] 使用 {self.lib_name} 回调监听模式")
+
+            def _make_cb(target_name):
+                def _cb(msg, chat):
+                    self.handle_incoming(msg, chat_obj=chat, chat_name_hint=target_name)
+
+                return _cb
+
+            for target in self.all_targets:
+                print(f"[监听] 正在绑定聊天窗口: {target}")
+                self.wx.AddListenChat(target, _make_cb(target))
+
+            print("==========================================")
+            print("  Win10 微信桥接已上线！保持微信窗口不要最小化关闭。")
+            print(f"  监听列表: {', '.join(self.all_targets)}")
+            print("  群内请 @机器人 后发送: 入库 / 出库 / 查询 / 查价 / 统计")
+            print("==========================================")
+
+            if hasattr(self.wx, "KeepRunning"):
+                self.wx.KeepRunning()
+            else:
+                if hasattr(self.wx, "_listener_start"):
+                    try:
+                        self.wx._listener_start()
+                    except Exception:
+                        pass
+                while not self._stop_event.is_set():
+                    time.sleep(1)
+        else:
+            print(f"[模式] 使用 {self.lib_name} 轮询监听模式")
+            for target in self.all_targets:
+                print(f"[监听] 正在绑定聊天窗口: {target}")
+                try:
+                    self.wx.AddListenChat(who=target, savepic=False)
+                except TypeError:
+                    self.wx.AddListenChat(target)
+
+            # 首次空读一次，把启动前残留的历史消息标记跳过，防止重启重复出库
+            try:
+                init_msgs = self.wx.GetListenMessage() or {}
+                for chat, msgs in init_msgs.items():
+                    cname = str(getattr(chat, "who", "") or "")
+                    for m in msgs or []:
+                        self._is_duplicate(self._extract_msg_fields(m, fallback_chat=cname))
+            except Exception:
+                pass
+
+            print("==========================================")
+            print("  Win10 微信桥接已上线！保持微信窗口不要最小化关闭。")
+            print(f"  监听列表: {', '.join(self.all_targets)}")
+            print("  群内请 @机器人 后发送: 入库 / 出库 / 查询 / 查价 / 统计")
+            print("==========================================")
+
+            poll_sec = max(0.4, float(self.cfg.get("poll_interval_sec", 0.8)))
+            while not self._stop_event.is_set():
+                try:
+                    msgs_map = self.wx.GetListenMessage() or {}
+                    for chat, one_msgs in msgs_map.items():
+                        cname = str(getattr(chat, "who", "") or "")
+                        for msg in one_msgs or []:
+                            self.handle_incoming(msg, chat_obj=chat, chat_name_hint=cname)
+                except KeyboardInterrupt:
+                    break
+                except Exception as exc:
+                    print(f"[轮询异常] {exc}")
+                time.sleep(poll_sec)
+
+
+def main():
+    cfg = load_config()
+    bridge = WinWeChatBridge(cfg)
+    try:
+        bridge.run()
+    except KeyboardInterrupt:
+        print("\n[退出] 正在关闭桥接服务...")
+    finally:
+        bridge._stop_event.set()
+
+
+if __name__ == "__main__":
+    main()

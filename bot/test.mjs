@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { REPO_ROOT } from "./config.mjs";
-import { InventoryDB } from "./db.mjs";
+import { InventoryDB, getShanghaiTimeParts } from "./db.mjs";
 import { MonitorDataStore } from "./pricing.mjs";
 import { CommandEngine, stripAtPrefix } from "./commands.mjs";
 import { parseWeChatPayload } from "./wechat-adapter.mjs";
@@ -17,355 +19,390 @@ async function runTests() {
     console.log(`  ✅ ${name}`);
   };
 
-  console.log("🧪 开始运行礼品卡微信机器人端到端自测...\n");
+  console.log("🧪 开始运行 Apple 礼品卡机器人端到端自测...\n");
 
-  const db = new InventoryDB(":memory:");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "card-bot-test-"));
+  const dbPath = path.join(tmpDir, "inventory.db");
+  const db = new InventoryDB(dbPath);
   const monitorStore = new MonitorDataStore(MONITOR_DATA_PATH);
   const config = {
+    defaultBrand: "apple",
     defaultMarginFactor: 1.17,
     platformFeeRate: 0.016,
-    allowedGroups: ["12345@chatroom"],
+    allowedGroups: ["Card 库存管理"],
     allowPrivate: true,
-    requireAtInGroup: false,
-    wechat: { mode: "off", botName: "卡密助手", botWxid: "wxid_bot_self" },
+    requireAtInGroup: true,
+    wechat: { mode: "off", botName: "小六机器人", botWxid: "wxid_bot_self" },
   };
   const engine = new CommandEngine({ db, monitorStore, config });
+  const orderNos = new Set();
 
-  await test("1. 单张入库 + 重复卡密自动去重", async () => {
-    const r1 = engine.handleMessage({
-      text: "入库 苹果 荷兰 100 NL-CODE-0001 成本740 渠道Statero 备注首批",
-      chatId: "12345@chatroom",
-      senderId: "wxid_owner",
-      isGroup: true,
+  try {
+    await test("1. 极简苹果单张入库（AT/IE/GB 免系列名、兼容+与连写、参考图格式、LK+12位唯一单号）", async () => {
+      const r1 = engine.handleMessage({
+        text: "@小六机器人\u2005入库 AT 10 AT10-CODE-0001 成本80",
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(r1, /----入库成功------/);
+      assert.match(r1, /#AT 10 EUR × 1张/);
+      assert.match(r1, /--------------------/);
+      assert.match(r1, /卡密: AT10-CODE-0001/);
+      assert.match(r1, /当前库存: 1张/);
+      assert.match(r1, /记录客服: LM/);
+      const m1 = r1.match(/订单编号: (LK\d{12})/);
+      assert.ok(m1, "应生成 LK + 12位随机数字订单编号");
+      orderNos.add(m1[1]);
+
+      // 兼容 + 号分隔与国家面值连写
+      const r2 = engine.handleMessage({
+        text: "@小六机器人 入库+IE+20+IE20-CODE-0001",
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(r2, /#IE 20 EUR × 1张/);
+      const m2 = r2.match(/订单编号: (LK\d{12})/);
+      assert.ok(m2 && !orderNos.has(m2[1]), "订单编号不可重复");
+      orderNos.add(m2[1]);
+
+      const r3 = engine.handleMessage({
+        text: "@小六机器人 入库 GB20 GB20-CODE-0001",
+        chatId: "Card 库存管理",
+        senderName: "柯总",
+        isGroup: true,
+      });
+      assert.match(r3, /#GB 20 GBP × 1张/);
+      assert.match(r3, /记录客服: 柯总/);
+      const m3 = r3.match(/订单编号: (LK\d{12})/);
+      assert.ok(m3 && !orderNos.has(m3[1]), "订单编号不可重复");
+      orderNos.add(m3[1]);
+
+      // 重复卡密自动拦截且不新增订单号
+      const rDup = engine.handleMessage({
+        text: "@小六机器人 入库 AT 10 AT10-CODE-0001",
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(rDup, /----入库未新增------/);
+      assert.doesNotMatch(rDup, /订单编号: LK/);
     });
-    assert.match(r1, /成功入库：1 张/);
-    assert.match(r1, /单张成本：¥740\.00/);
-    assert.match(r1, /在库：1 张/);
 
-    const rDup = engine.handleMessage({
-      text: "入库 苹果 荷兰 100 NL-CODE-0001 成本740",
-      chatId: "12345@chatroom",
-      senderId: "wxid_owner",
-      isGroup: true,
+    await test("2. 批量换行入库 + 全部库存查询（@机器人 查询）", async () => {
+      const rBatch = engine.handleMessage({
+        text: [
+          "@小六机器人 入库 AT 10 成本78",
+          "AT10-CODE-0002",
+          "AT10-CODE-0003",
+          "AT10-CODE-0001", // 重复
+        ].join("\n"),
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(rBatch, /#AT 10 EUR × 2张/);
+      assert.match(rBatch, /重复跳过: 1张/);
+      assert.match(rBatch, /当前库存: 3张/);
+
+      const qAll = engine.handleMessage({
+        text: "@小六机器人 查询",
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(qAll, /----库存查询结果------/);
+      assert.match(qAll, /AT \(奥地利\):/);
+      assert.match(qAll, /10 EUR × 3张/);
+      assert.match(qAll, /IE \(爱尔兰\):/);
+      assert.match(qAll, /20 EUR × 1张/);
+      assert.match(qAll, /GB \(英国\):/);
+      assert.match(qAll, /20 GBP × 1张/);
+      assert.match(qAll, /当前库存: 5张/);
+      assert.match(qAll, /记录客服: LM/);
     });
-    assert.match(rDup, /成功入库：0 张｜跳过重复：1 张/);
-  });
 
-  await test("2. 批量换行入库（美元成本自动换算）", async () => {
-    const r = engine.handleMessage({
-      text: [
-        "入库 苹果 荷兰 100 成本$110 渠道Bitrefill",
-        "NL-CODE-0002",
-        "NL-CODE-0003",
-        "NL-CODE-0001", // 重复，应跳过
-      ].join("\n"),
-      chatId: "12345@chatroom",
-      senderId: "wxid_owner",
-      isGroup: true,
+    await test("3. 出库 FIFO + 订单编号反查 + 凭 LK 单号退回 + 作废", async () => {
+      const ex = engine.handleMessage({
+        text: "@小六机器人 出库 AT 10 2 备注客户A",
+        chatId: "Card 库存管理",
+        senderName: "柯总",
+        isGroup: true,
+      });
+      assert.match(ex, /----出库成功------/);
+      assert.match(ex, /#AT 10 EUR × 2张/);
+      assert.match(ex, /1\. AT10-CODE-0001/);
+      assert.match(ex, /2\. AT10-CODE-0002/);
+      assert.doesNotMatch(ex, /AT10-CODE-0003/);
+      assert.match(ex, /当前库存: 1张/);
+      assert.match(ex, /记录客服: 柯总/);
+      const mEx = ex.match(/订单编号: (LK\d{12})/);
+      assert.ok(mEx && !orderNos.has(mEx[1]));
+      const exOrderNo = mEx[1];
+      orderNos.add(exOrderNo);
+
+      // 超量出库拦截
+      const exOver = engine.handleMessage({
+        text: "@小六机器人 出库 AT 10 5",
+        chatId: "Card 库存管理",
+        senderName: "柯总",
+        isGroup: true,
+      });
+      assert.match(exOver, /----库存不足------/);
+      assert.match(exOver, /当前库存: 1张/);
+
+      // 查单 LK...
+      const checkOrd = engine.handleMessage({
+        text: `@小六机器人 查单 ${exOrderNo}`,
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(checkOrd, /----订单详情------/);
+      assert.match(checkOrd, /#出库 · AT 10 EUR × 2张/);
+      assert.match(checkOrd, new RegExp(`订单编号: ${exOrderNo}`));
+
+      // 凭 LK 单号退回
+      const ret = engine.handleMessage({
+        text: `@小六机器人 退回 ${exOrderNo}`,
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(ret, /----退回库存成功------/);
+      assert.match(ret, /当前库存: 3张/);
+      const mRet = ret.match(/订单编号: (LK\d{12})/);
+      assert.ok(mRet && !orderNos.has(mRet[1]));
+      orderNos.add(mRet[1]);
+
+      // 作废坏卡
+      const v = engine.handleMessage({
+        text: "@小六机器人 作废 AT10-CODE-0003 已自用",
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(v, /----卡片已作废------/);
+      assert.match(v, /当前库存: 2张/);
     });
-    assert.match(r, /成功入库：2 张｜跳过重复：1 张/);
-    assert.match(r, /在库：3 张/);
-  });
 
-  await test("3. 按系列 / 国家 / 规格查询自持库存", async () => {
-    engine.handleMessage({
-      text: "入库 ps 美区 50 PSN-US-50-AAAA 成本310",
-      chatId: "12345@chatroom",
-      senderId: "wxid_owner",
-      isGroup: true,
+    await test("4. 群内必须 @机器人 才触发（防普通闲聊误触）", async () => {
+      // 未 @ 机器人，即使发「查询」也必须忽略
+      const noAt = engine.handleMessage({
+        text: "查询",
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.equal(noAt, null);
+
+      // 非白名单群即使 @ 也不响应业务指令
+      const otherGroup = engine.handleMessage({
+        text: "@小六机器人 查询",
+        chatId: "闲聊群",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.equal(otherGroup, null);
+
+      // 私聊无需 @ 可直接执行
+      const dm = engine.handleMessage({
+        text: "查询 AT",
+        chatId: "LM",
+        senderName: "LM",
+        isGroup: false,
+      });
+      assert.match(dm, /AT \(奥地利\):/);
+
+      const stripped = stripAtPrefix("@小六机器人\u2005出库 GB 20", "小六机器人");
+      assert.equal(stripped.mentioned, true);
+      assert.equal(stripped.text, "出库 GB 20");
     });
-    const allInv = engine.handleMessage({
-      text: "库存",
-      chatId: "12345@chatroom",
-      isGroup: true,
+
+    await test("5. 默认 Apple 联动监控站查价 + 统计指令（按时间/国家/面值）", async () => {
+      const qNl = engine.handleMessage({
+        text: "@小六机器人 查价 NL 100",
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(qNl, /----查价结果------/);
+      assert.match(qNl, /#NL 荷兰 100 EUR/);
+      assert.match(qNl, /净利率 12\.93%/);
+
+      // 免前缀极速查价
+      const qQuick = engine.handleMessage({
+        text: "@小六机器人 NL 100 1.2",
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(qQuick, /系数 1\.2/);
+
+      // 统计（今日 / 本月 / 按国家）
+      const stToday = engine.handleMessage({
+        text: "@小六机器人 统计 今日",
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(stToday, /----进出库统计------/);
+      assert.match(stToday, /AT 10 EUR: 入3 \/ 出2 \/ 余2/);
+      assert.match(stToday, /GB 20 GBP: 入1 \/ 出0 \/ 余1/);
+
+      const stCountry = engine.handleMessage({
+        text: "@小六机器人 统计 今日 AT 10",
+        chatId: "Card 库存管理",
+        senderName: "LM",
+        isGroup: true,
+      });
+      assert.match(stCountry, /AT 10 EUR/);
+      assert.doesNotMatch(stCountry, /GB 20/);
     });
-    assert.match(allInv, /总余量：4 张/);
-    assert.match(allInv, /荷兰\(NL\)/);
-    assert.match(allInv, /美国\(US\)/);
 
-    const psOnly = engine.handleMessage({
-      text: "库存 索尼 美国",
-      chatId: "12345@chatroom",
-      isGroup: true,
+    await test("6. NAS 本地 CSV 台账落盘核验（order_book / stock_ledger / daily / stats_summary）", async () => {
+      const logsDir = path.join(tmpDir, "logs");
+      const today = getShanghaiTimeParts().date;
+      const orderCsv = fs.readFileSync(path.join(logsDir, "order_book.csv"), "utf8");
+      const ledgerCsv = fs.readFileSync(path.join(logsDir, "stock_ledger.csv"), "utf8");
+      const dailyCsv = fs.readFileSync(path.join(logsDir, "daily", `${today}.csv`), "utf8");
+      const statsCsv = fs.readFileSync(path.join(logsDir, "stats_summary.csv"), "utf8");
+
+      assert.ok(orderCsv.startsWith("\uFEFF"), "CSV 应带 UTF-8 BOM 防 Excel 乱码");
+      assert.match(orderCsv, /订单编号/);
+      assert.match(orderCsv, /LK\d{12}/);
+      assert.match(ledgerCsv, /AT,10,EUR/);
+      assert.match(dailyCsv, /GB,20,GBP/);
+      assert.match(statsCsv, /月份,系列,国家,面值,货币,入库张数,出库张数/);
+      assert.match(statsCsv, /,apple,AT,10,EUR,3,2,2,1,2,/);
     });
-    assert.match(psOnly, /50 USD：1 张/);
-    assert.doesNotMatch(psOnly, /荷兰/);
-  });
 
-  await test("4. 联动监控站查价（含成本、售价、平台费、真实净利率与自持库存联动）", async () => {
-    const q1 = engine.handleMessage({
-      text: "查价 苹果 荷兰 100",
-      chatId: "12345@chatroom",
-      isGroup: true,
+    await test("7. 订单号批量唯一性压测（连续生成 200 个无碰撞且符合 LK+12位）", async () => {
+      const set = new Set();
+      for (let i = 0; i < 200; i++) {
+        const no = db.generateOrderNo();
+        assert.match(no, /^LK\d{12}$/);
+        assert.ok(!set.has(no));
+        set.add(no);
+      }
     });
-    assert.match(q1, /Apple 系列 · 🇳🇱 荷兰\(NL\) · 100 EUR/);
-    assert.match(q1, /成本价：\$/);
-    assert.match(q1, /参考售价：¥/);
-    assert.match(q1, /净利率 12\.93%/); // 1 - 1/1.17 = 14.5299%, 减 1.6% 平台费 = 12.93%
-    assert.match(q1, /自持库存：在库 3 张/);
-    assert.match(q1, /按现售价出自持卡：预计净赚/);
 
-    // 免前缀快捷查价 + 临时系数
-    const qQuick = engine.handleMessage({
-      text: "苹果 荷兰 100 1.2",
-      chatId: "12345@chatroom",
-      isGroup: true,
-    });
-    assert.match(qQuick, /系数 1\.2/);
-
-    // 整国面值速览
-    const qCountry = engine.handleMessage({
-      text: "查价 苹果 荷兰",
-      chatId: "12345@chatroom",
-      isGroup: true,
-    });
-    assert.match(qCountry, /报价速览/);
-    assert.match(qCountry, /100 EUR/);
-  });
-
-  await test("5. 持久化修改利润系数与锁定基准站", async () => {
-    const r1 = engine.handleMessage({
-      text: "设系数 苹果 荷兰 1.15",
-      chatId: "12345@chatroom",
-      isGroup: true,
-    });
-    assert.match(r1, /利润系数为：1\.15/);
-
-    const r2 = engine.handleMessage({
-      text: "锁站 苹果 荷兰 statero",
-      chatId: "12345@chatroom",
-      isGroup: true,
-    });
-    assert.match(r2, /Statero/);
-
-    const q = engine.handleMessage({
-      text: "查价 苹果 荷兰 100",
-      chatId: "12345@chatroom",
-      isGroup: true,
-    });
-    assert.match(q, /系数 1\.15/);
-    assert.match(q, /基准站：Statero（已锁定/);
-
-    // 恢复默认
-    engine.handleMessage({ text: "设系数 苹果 荷兰 默认", chatId: "12345@chatroom", isGroup: true });
-    engine.handleMessage({ text: "锁站 苹果 荷兰 自动", chatId: "12345@chatroom", isGroup: true });
-  });
-
-  await test("6. FIFO 原子提取 + 库存不足拦截 + 退回库存 + 作废", async () => {
-    const ex1 = engine.handleMessage({
-      text: "提取 苹果 荷兰 100 2张 闲鱼单9988",
-      chatId: "12345@chatroom",
-      senderId: "wxid_staff",
-      isGroup: true,
-    });
-    assert.match(ex1, /NL-CODE-0001/);
-    assert.match(ex1, /NL-CODE-0002/);
-    assert.doesNotMatch(ex1, /NL-CODE-0003/);
-    assert.match(ex1, /剩余库存：1 张/);
-    assert.match(ex1, /利润参考：实持成本/);
-
-    // 超量提取应被拦截
-    const exOver = engine.handleMessage({
-      text: "提取 苹果 荷兰 100 5张",
-      chatId: "12345@chatroom",
-      isGroup: true,
-    });
-    assert.match(exOver, /库存不足！/);
-    assert.match(exOver, /当前仅剩 1 张/);
-
-    // 按批次号退回
-    const batchMatch = ex1.match(/批次 (EX-[A-Z0-9-]+)/);
-    assert.ok(batchMatch, "应返回提取批次号");
-    const ret = engine.handleMessage({
-      text: `退回 ${batchMatch[1]}`,
-      chatId: "12345@chatroom",
-      isGroup: true,
-    });
-    assert.match(ret, /已将 2 张卡退回可售库存/);
-    assert.equal(db.getSkuStats("apple", "NL", 100).count, 3);
-
-    // 作废卡片
-    const v = engine.handleMessage({
-      text: "作废 NL-CODE-0003 卡密损坏",
-      chatId: "12345@chatroom",
-      isGroup: true,
-    });
-    assert.match(v, /已作废卡片/);
-    assert.equal(db.getSkuStats("apple", "NL", 100).count, 2);
-  });
-
-  await test("7. 群白名单门禁、@昵称(U+2005)清理与闲聊防误触发", async () => {
-    // 非白名单群的普通业务指令必须忽略
-    const blocked = engine.handleMessage({
-      text: "库存",
-      chatId: "99999@chatroom",
-      isGroup: true,
-    });
-    assert.equal(blocked, null);
-
-    // 但非白名单群发「群ID」应返回群号以便配置
-    const gid = engine.handleMessage({
-      text: "群ID",
-      chatId: "99999@chatroom",
-      isGroup: true,
-    });
-    assert.match(gid, /99999@chatroom/);
-    assert.match(gid, /未在白名单/);
-
-    // 白名单群普通闲聊不误触发
-    const chatter = engine.handleMessage({
-      text: "今天中午吃啥？苹果挺好吃的",
-      chatId: "12345@chatroom",
-      isGroup: true,
-    });
-    assert.equal(chatter, null);
-
-    // 微信 @ 特殊空格 U+2005 正常剥离
-    const stripped = stripAtPrefix("@卡密助手\u2005查价 苹果 荷兰 100", "卡密助手");
-    assert.equal(stripped.mentioned, true);
-    assert.equal(stripped.text, "查价 苹果 荷兰 100");
-  });
-
-  await test("8. WeChatPadPro PascalCase & snake_case 报文解包兼容", async () => {
-    const pascal = parseWeChatPayload(
-      {
-        Wxid: "wxid_bot_self",
-        TypeName: "AddMsg",
-        Data: {
-          NewMsgId: 1001,
-          MsgType: 1,
-          CreateTime: Math.floor(Date.now() / 1000),
-          FromUserName: { string: "12345@chatroom" },
-          ToUserName: { string: "wxid_bot_self" },
-          Content: { string: "wxid_alice:\n查价 苹果 荷兰 100" },
+    await test("8. WeChatPadPro 报文解包向后兼容", async () => {
+      const pascal = parseWeChatPayload(
+        {
+          Wxid: "wxid_bot_self",
+          TypeName: "AddMsg",
+          Data: {
+            NewMsgId: 1001,
+            MsgType: 1,
+            CreateTime: Math.floor(Date.now() / 1000),
+            FromUserName: { string: "12345@chatroom" },
+            ToUserName: { string: "wxid_bot_self" },
+            Content: { string: "wxid_alice:\n@小六机器人 查询" },
+          },
         },
-      },
-      "wxid_bot_self"
-    );
-    assert.equal(pascal.length, 1);
-    assert.equal(pascal[0].isGroup, true);
-    assert.equal(pascal[0].chatId, "12345@chatroom");
-    assert.equal(pascal[0].senderId, "wxid_alice");
-    assert.equal(pascal[0].text, "查价 苹果 荷兰 100");
-
-    const snake = parseWeChatPayload(
-      {
-        msg_id: 1002,
-        msg_type: 1,
-        create_time: Math.floor(Date.now() / 1000),
-        from_user_name: { str: "12345@chatroom" },
-        to_user_name: { str: "wxid_bot_self" },
-        content: { str: "wxid_bob:\n库存" },
-      },
-      "wxid_bot_self"
-    );
-    assert.equal(snake.length, 1);
-    assert.equal(snake[0].senderId, "wxid_bob");
-    assert.equal(snake[0].text, "库存");
-
-    // 过滤机器人自己发送的消息
-    const selfMsg = parseWeChatPayload(
-      {
-        Wxid: "wxid_bot_self",
-        TypeName: "AddMsg",
-        Data: {
-          NewMsgId: 1003,
-          MsgType: 1,
-          FromUserName: { string: "12345@chatroom" },
-          ToUserName: { string: "wxid_bot_self" },
-          Content: { string: "wxid_bot_self:\n机器人自己的回复" },
-        },
-      },
-      "wxid_bot_self"
-    );
-    assert.equal(selfMsg.length, 0);
-  });
-
-  await test("9. 内网 HTTP 服务与接口 (/health, /api/command, /api/inventory)", async () => {
-    const runtime = await createBotRuntime({
-      BOT_PORT: "0",
-      BOT_HOST: "127.0.0.1",
-      BOT_DB_PATH: ":memory:",
-      MONITOR_DATA_PATH: MONITOR_DATA_PATH,
-      WECHAT_MODE: "off",
-      BOT_CONSOLE_TOKEN: "",
+        "wxid_bot_self"
+      );
+      assert.equal(pascal.length, 1);
+      assert.equal(pascal[0].text, "@小六机器人 查询");
     });
-    await runtime.start();
-    try {
-      const addr = runtime.server.address();
-      const base = `http://127.0.0.1:${addr.port}`;
 
-      const health = await fetch(`${base}/health`).then((r) => r.json());
-      assert.equal(health.ok, true);
-      assert.ok(health.monitorUpdatedAt);
+    await test("9. HTTP 服务、Win10 桥接转发、统计导出与控制台前端脚本语法校验", async () => {
+      const runtimeDbPath = path.join(tmpDir, "http_test.db");
+      const runtime = await createBotRuntime({
+        BOT_PORT: "0",
+        BOT_HOST: "127.0.0.1",
+        BOT_DB_PATH: runtimeDbPath,
+        MONITOR_DATA_PATH: MONITOR_DATA_PATH,
+        WECHAT_MODE: "off",
+        BOT_CONSOLE_TOKEN: "",
+        BOT_REQUIRE_AT_IN_GROUP: "true",
+      });
+      await runtime.start();
+      try {
+        const addr = runtime.server.address();
+        const base = `http://127.0.0.1:${addr.port}`;
 
-      const cmdResp = await fetch(`${base}/api/command`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "查价 苹果 荷兰 100" }),
-      }).then((r) => r.json());
-      assert.equal(cmdResp.ok, true);
-      assert.match(cmdResp.reply, /参考售价：¥/);
+        // 1) 控制台页面与内联脚本语法检查
+        const pageRes = await fetch(`${base}/`);
+        assert.equal(pageRes.status, 200);
+        const html = await pageRes.text();
+        assert.match(html, /Win10 微信桥接/);
+        const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+        assert.ok(scriptMatch, "控制台页面应包含内联 script");
+        new Function(scriptMatch[1]);
 
-      const pageRes = await fetch(`${base}/`);
-      assert.equal(pageRes.status, 200);
-      const html = await pageRes.text();
-      assert.match(html, /礼品卡库存/);
-      assert.match(html, /获取\/刷新微信登录二维码/);
-      // 校验内联 <script> 语法合法（防止模板字符串转义破坏浏览器端执行）
-      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-      assert.ok(scriptMatch, "控制台页面应包含内联 script");
-      new Function(scriptMatch[1]);
-      // 防止包含 weixin.qq.com 参数的图片生成器 URL（如 api.pwmqr.com）被二次套娃生成二维码
-      assert.match(scriptMatch[1], /const isWxRawUrl = \(u\) => \/\^https\?:\\\/\\\/\(\[\^\/\]\*\\\.\)\?weixin\\\.qq\\\.com\\\//);
+        // 2) Win10 桥接心跳
+        const hb = await fetch(`${base}/api/bridge/heartbeat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            botName: "小六机器人",
+            listenChats: ["Card 库存管理"],
+            libName: "wxauto4",
+            hostName: "WIN10-VM",
+          }),
+        }).then((r) => r.json());
+        assert.equal(hb.ok, true);
 
-      // 动态增删群白名单并持久化至 kv_settings
-      const wlAdd = await fetch(`${base}/api/wechat/whitelist`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chatId: "88888@chatroom", action: "add" }),
-      }).then((r) => r.json());
-      assert.equal(wlAdd.ok, true);
-      assert.ok(wlAdd.allowedGroups.includes("88888@chatroom"));
-      assert.match(runtime.db.getSetting("allowed_groups", ""), /88888@chatroom/);
+        const health = await fetch(`${base}/health`).then((r) => r.json());
+        assert.equal(health.bridgeOnline, true);
 
-      const wlDel = await fetch(`${base}/api/wechat/whitelist`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chatId: "88888@chatroom", action: "remove" }),
-      }).then((r) => r.json());
-      assert.equal(wlDel.ok, true);
-      assert.ok(!wlDel.allowedGroups.includes("88888@chatroom"));
-    } finally {
-      await runtime.stop();
-    }
-  });
+        // 3) 桥接消息转发（不 @ 忽略；@机器人 入库+出库+统计正常回复）
+        const ignoreResp = await fetch(`${base}/api/bridge/message`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chatId: "Card 库存管理",
+            senderName: "LM",
+            text: "今天天气不错",
+            isGroup: true,
+          }),
+        }).then((r) => r.json());
+        assert.equal(ignoreResp.reply, null);
 
-  await test("10. kv_settings 持久化与未扫码等待状态", async () => {
-    db.setSetting("wechat_pad_key", "KEY_TEST_123456");
-    assert.equal(db.getSetting("wechat_pad_key"), "KEY_TEST_123456");
-    const runtime = await createBotRuntime({
-      BOT_PORT: "0",
-      BOT_HOST: "127.0.0.1",
-      BOT_DB_PATH: ":memory:",
-      MONITOR_DATA_PATH: MONITOR_DATA_PATH,
-      WECHAT_MODE: "ws",
-      WECHAT_PAD_URL: "http://127.0.0.1:1238",
-      WECHAT_ADMIN_KEY: "test_admin_key",
-      WECHAT_PAD_KEY: "",
-      BOT_CONSOLE_TOKEN: "",
+        const inResp = await fetch(`${base}/api/bridge/message`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chatId: "Card 库存管理",
+            senderName: "LM",
+            text: "@小六机器人 入库 AT 10 TEST-BRIDGE-01",
+            isGroup: true,
+          }),
+        }).then((r) => r.json());
+        assert.match(inResp.reply, /----入库成功------/);
+        assert.match(inResp.reply, /订单编号: LK\d{12}/);
+
+        // 4) 统计 API 与 CSV 导出接口
+        const statsResp = await fetch(`${base}/api/stats?range=today`).then((r) => r.json());
+        assert.equal(statsResp.ok, true);
+        assert.equal(statsResp.stats.totals.inCount, 1);
+        assert.equal(statsResp.orders.length, 1);
+
+        const csvResp = await fetch(`${base}/api/export/order_book`);
+        assert.equal(csvResp.status, 200);
+        const csvText = await csvResp.text();
+        assert.match(csvText, /LK\d{12}/);
+
+        // 5) 下载 Win10 桥接脚本（自动注入当前地址）
+        const batText = await fetch(`${base}/api/bridge/download/start_bridge.bat`).then((r) =>
+          r.text()
+        );
+        assert.match(batText, new RegExp(`127\\.0\\.0\\.1:${addr.port}`));
+        const pyText = await fetch(`${base}/api/bridge/download/bridge.py`).then((r) => r.text());
+        assert.match(pyText, /WinWeChatBridge/);
+      } finally {
+        await runtime.stop();
+      }
     });
-    await runtime.start();
-    try {
-      assert.equal(runtime.wechat.wsState, "awaiting_login");
-      assert.equal(runtime.wechat.getStatus().hasAdminKey, true);
-    } finally {
-      await runtime.stop();
-    }
-  });
 
-  db.close();
-  console.log(`\n🎉 全部 ${passed} 项端到端自测通过！`);
+    console.log(`\n🎉 全部 ${passed} 项端到端自测通过！`);
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 runTests().catch((err) => {
