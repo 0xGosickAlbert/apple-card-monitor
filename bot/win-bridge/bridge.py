@@ -11,14 +11,16 @@ import collections
 import inspect
 import json
 import os
+import re
 import socket
+import subprocess
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 
-BRIDGE_VERSION = "1.1.0"
+BRIDGE_VERSION = "1.2.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "bridge_config.json")
 
@@ -102,23 +104,63 @@ class WinWeChatBridge:
         self._stop_event = threading.Event()
 
     def _import_wx(self):
+        errors = []
+
+        # 1. 优先使用 wechatauto (wechatauto-replica)，原生适配微信 4.1.12 ~ 4.2.1+
+        try:
+            from wechatauto import WeChat  # type: ignore
+
+            self.lib_name = "wechatauto"
+            return WeChat
+        except ModuleNotFoundError:
+            print("[依赖] 正在自动安装微信 4.2.x 适配库 wechatauto-replica（清华镜像源）...")
+            try:
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "pip",
+                        "install",
+                        "-i",
+                        "https://pypi.tuna.tsinghua.edu.cn/simple",
+                        "wechatauto-replica",
+                    ],
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    from wechatauto import WeChat  # type: ignore
+
+                    self.lib_name = "wechatauto"
+                    return WeChat
+                errors.append(f"pip install wechatauto-replica 返回码 {proc.returncode}")
+            except Exception as exc:
+                errors.append(f"wechatauto 自动安装/导入失败: {exc}")
+        except Exception as exc:
+            errors.append(f"wechatauto 导入失败: {exc}")
+
+        # 2. 回退尝试 wxauto4（适配微信 4.0 ~ 4.1.8）
         try:
             from wxauto4 import WeChat  # type: ignore
 
             self.lib_name = "wxauto4"
             return WeChat
-        except ImportError:
-            pass
+        except Exception as exc:
+            errors.append(f"wxauto4 导入失败: {exc}")
 
+        # 3. 回退尝试 wxauto（适配微信 3.9）
         try:
             from wxauto import WeChat  # type: ignore
 
             self.lib_name = "wxauto"
             return WeChat
-        except ImportError:
-            print("[错误] 未检测到 wxauto4 或 wxauto，请先运行:")
-            print("       pip install -i https://pypi.tuna.tsinghua.edu.cn/simple wxauto4")
-            sys.exit(1)
+        except Exception as exc:
+            errors.append(f"wxauto 导入失败: {exc}")
+
+        print("[错误] 无法加载任何可用的微信自动化驱动：")
+        for err in errors:
+            print(f"       - {err}")
+        print("       可手动执行: pip install -i https://pypi.tuna.tsinghua.edu.cn/simple wechatauto-replica")
+        sys.exit(1)
 
     def _detect_bot_name(self):
         if self.bot_name:
@@ -139,8 +181,19 @@ class WinWeChatBridge:
             or getattr(msg, "sender_name", None)
             or ""
         ).strip()
-        content = str(getattr(msg, "content", "") or "").strip()
-        msg_id = str(getattr(msg, "id", "") or "").strip()
+        raw_content = str(getattr(msg, "content", "") or "").strip()
+        # 微信 4.x 本地数据库群消息正文可能带有 "wxid_xxx:\n正文" 前缀，自动剥离
+        content = re.sub(
+            r"^(?:wxid_[0-9a-zA-Z_]+|[a-zA-Z][a-zA-Z0-9_-]{5,31}):\s*\r?\n",
+            "",
+            raw_content,
+        ).strip()
+        msg_id = str(
+            getattr(msg, "local_id", None)
+            or getattr(msg, "id", None)
+            or getattr(msg, "sort_seq", None)
+            or ""
+        ).strip()
         chat_name = str(fallback_chat or "").strip()
         return {
             "msg_id": msg_id,
@@ -189,6 +242,7 @@ class WinWeChatBridge:
 
     def _send_reply(self, chat_obj, chat_name, reply_text):
         chunks = split_long_text(reply_text, 2000)
+        ok_all = True
         with self._send_lock:
             for chunk in chunks:
                 wait = float(self.cfg.get("min_send_interval_sec", 1.2)) - (
@@ -197,14 +251,46 @@ class WinWeChatBridge:
                 if wait > 0:
                     time.sleep(wait)
                 self._recent_replies.append(chunk.strip())
+                res = None
                 try:
                     if chat_obj is not None and hasattr(chat_obj, "SendMsg"):
-                        chat_obj.SendMsg(chunk)
+                        res = chat_obj.SendMsg(chunk)
                     else:
-                        self.wx.SendMsg(chunk, who=chat_name)
+                        res = self.wx.SendMsg(chunk, who=chat_name)
                 except TypeError:
-                    self.wx.SendMsg(chunk, chat_name)
+                    res = self.wx.SendMsg(chunk, chat_name)
+                if res is not None and hasattr(res, "success") and not bool(res):
+                    ok_all = False
+                    print(f"[发送失败] [{chat_name}] {getattr(res, 'message', res)}")
                 self._last_sent_at = time.time()
+        return ok_all
+
+    def _resolve_target_name(self, target):
+        db = getattr(self.wx, "_db", None)
+        if db is None:
+            return target
+        try:
+            if target in ("filehelper", "文件传输助手"):
+                return target
+            if db.username_by_nickname(target) is not None:
+                return target
+            # 容忍群名空格或大小写微小差异，自动在最近会话中模糊匹配
+            norm = re.sub(r"\s+", "", target).lower()
+            candidates = []
+            for s in db.get_sessions(limit=60) or []:
+                uname = s.get("username") or ""
+                nick = str(db.get_nickname(uname) or "").strip()
+                if not nick:
+                    continue
+                candidates.append(nick)
+                if re.sub(r"\s+", "", nick).lower() == norm:
+                    print(f"[匹配] 自动将「{target}」匹配为实际群/会话名「{nick}」")
+                    return nick
+            if candidates:
+                print(f"[提示] 未找到精确会话「{target}」，当前最近会话: {', '.join(candidates[:12])}")
+        except Exception:
+            pass
+        return target
 
     def handle_incoming(self, msg, chat_obj=None, chat_name_hint=""):
         chat_name = chat_name_hint or str(getattr(chat_obj, "who", "") or "").strip()
@@ -236,8 +322,9 @@ class WinWeChatBridge:
             )
             reply = str(resp.get("reply") or "").strip()
             if reply:
-                self._send_reply(chat_obj, info["chat_name"], reply)
-                print(f"[回复] [{info['chat_name']}] 已发送 ({len(reply)} 字)")
+                ok = self._send_reply(chat_obj, info["chat_name"], reply)
+                if ok:
+                    print(f"[回复] [{info['chat_name']}] 已发送 ({len(reply)} 字)")
         except Exception as exc:
             print(f"[错误] 转发消息到 NAS 失败: {exc}")
 
@@ -297,9 +384,18 @@ class WinWeChatBridge:
 
                 return _cb
 
-            for target in self.all_targets:
+            bound_targets = []
+            for raw_target in self.all_targets:
+                target = self._resolve_target_name(raw_target)
                 print(f"[监听] 正在绑定聊天窗口: {target}")
-                self.wx.AddListenChat(target, _make_cb(target))
+                res = self.wx.AddListenChat(target, _make_cb(target))
+                if res is not None and hasattr(res, "success") and not bool(res):
+                    print(f"[警告] 绑定失败 ({target}): {getattr(res, 'message', res)}")
+                else:
+                    bound_targets.append(target)
+
+            if bound_targets:
+                self.all_targets = bound_targets
 
             print("==========================================")
             print("  Win10 微信桥接已上线！保持微信窗口不要最小化关闭。")
@@ -366,6 +462,11 @@ def main():
         print("\n[退出] 正在关闭桥接服务...")
     finally:
         bridge._stop_event.set()
+        if bridge.wx is not None and hasattr(bridge.wx, "StopListening"):
+            try:
+                bridge.wx.StopListening()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
