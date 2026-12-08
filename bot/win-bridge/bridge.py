@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.request
 
-BRIDGE_VERSION = "1.2.1"
+BRIDGE_VERSION = "1.2.2"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "bridge_config.json")
 
@@ -160,10 +160,16 @@ class WinWeChatBridge:
         try:
             from wechatauto import WeChat  # type: ignore
 
+            # wechatauto.logger 会用默认块缓冲重包 sys.stdout，这里恢复行缓冲保证黑框实时打印
+            if hasattr(sys.stdout, "reconfigure"):
+                try:
+                    sys.stdout.reconfigure(line_buffering=True)
+                except Exception:
+                    pass
             self.lib_name = "wechatauto"
             return WeChat
         except ModuleNotFoundError:
-            print("[依赖] 正在自动安装微信 4.2.x 适配库 wechatauto-replica（清华镜像源）...")
+            print("[依赖] 正在自动安装微信 4.2.x 适配库 wechatauto-replica（清华镜像源）...", flush=True)
             try:
                 proc = subprocess.run(
                     [
@@ -180,6 +186,11 @@ class WinWeChatBridge:
                 if proc.returncode == 0:
                     from wechatauto import WeChat  # type: ignore
 
+                    if hasattr(sys.stdout, "reconfigure"):
+                        try:
+                            sys.stdout.reconfigure(line_buffering=True)
+                        except Exception:
+                            pass
                     self.lib_name = "wechatauto"
                     return WeChat
                 errors.append(f"pip install wechatauto-replica 返回码 {proc.returncode}")
@@ -435,23 +446,58 @@ class WinWeChatBridge:
                 return _cb
 
             bound_targets = []
+            missing_targets = []
             for raw_target in self.all_targets:
                 target = self._resolve_target_name(raw_target)
-                print(f"[监听] 正在绑定聊天窗口: {target}")
+                print(f"[监听] 正在绑定聊天窗口: {target}", flush=True)
                 res = self.wx.AddListenChat(target, _make_cb(target))
                 if res is not None and hasattr(res, "success") and not bool(res):
-                    print(f"[警告] 绑定失败 ({target}): {getattr(res, 'message', res)}")
+                    print(f"[提示] 当前本地库暂未同步会话「{target}」: {getattr(res, 'message', res)}", flush=True)
+                    missing_targets.append(target)
                 else:
                     bound_targets.append(target)
 
-            if bound_targets:
+            # 若新装 PC 微信尚未同步到目标群，使用 wechatauto 全局自动发现模式按目标群名过滤，收到群首条消息即可自动响应无需重启
+            if missing_targets and hasattr(self.wx, "AddListenAll"):
+                wanted_norms = {re.sub(r"\s+", "", t).lower(): t for t in missing_targets}
+
+                def _on_all_msg(msg, chat):
+                    cname = str(
+                        getattr(chat, "nickname", "") or getattr(chat, "who", "") or ""
+                    ).strip()
+                    who_id = str(getattr(chat, "who", "") or "").strip()
+                    if (not cname or cname.endswith("@chatroom")) and who_id:
+                        db = getattr(self.wx, "_db", None)
+                        if db is not None:
+                            try:
+                                cname = str(db.get_nickname(who_id) or cname).strip()
+                            except Exception:
+                                pass
+                    if not cname:
+                        return
+                    norm = re.sub(r"\s+", "", cname).lower()
+                    if norm not in wanted_norms:
+                        return
+                    # 用真实群显示名走 self.wx.SendMsg(chunk, who=cname)，避免 @chatroom ID 进微信搜索框搜不到
+                    self.handle_incoming(msg, chat_obj=None, chat_name_hint=cname)
+
+                all_res = self.wx.AddListenAll(_on_all_msg, discover=True)
+                if all_res is None or bool(all_res):
+                    print(
+                        f"[监听] 已开启自动发现模式，等待目标群同步新消息即刻生效: {', '.join(missing_targets)}",
+                        flush=True,
+                    )
+                else:
+                    print(f"[警告] 自动发现开启失败: {getattr(all_res, 'message', all_res)}", flush=True)
+
+            if bound_targets and not missing_targets:
                 self.all_targets = bound_targets
 
-            print("==========================================")
-            print("  Win10 微信桥接已上线！保持微信窗口不要最小化关闭。")
-            print(f"  监听列表: {', '.join(self.all_targets)}")
-            print("  群内请 @机器人 后发送: 入库 / 出库 / 查询 / 查价 / 统计")
-            print("==========================================")
+            print("==========================================", flush=True)
+            print("  Win10 微信桥接已上线！保持微信窗口不要最小化关闭。", flush=True)
+            print(f"  监听列表: {', '.join(self.all_targets)}", flush=True)
+            print("  群内请 @机器人 后发送: 入库 / 出库 / 查询 / 查价 / 统计", flush=True)
+            print("==========================================", flush=True)
 
             if hasattr(self.wx, "KeepRunning"):
                 self.wx.KeepRunning()
