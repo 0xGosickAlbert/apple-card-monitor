@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.request
 
-BRIDGE_VERSION = "1.2.0"
+BRIDGE_VERSION = "1.2.1"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "bridge_config.json")
 
@@ -103,7 +103,57 @@ class WinWeChatBridge:
         self._seen_fingerprints = collections.OrderedDict()
         self._stop_event = threading.Event()
 
+    def _ensure_pywin32_ready(self):
+        """修复全新 Win10 上 pywin32 312 缺失 mfc140u.dll 导致 import win32ui 失败的问题"""
+        if os.name != "nt":
+            return
+        try:
+            import site
+
+            for sp in list(site.getsitepackages() or []) + [site.getusersitepackages()]:
+                for sub in ("pythonwin", "pywin32_system32"):
+                    p = os.path.join(sp, sub)
+                    if os.path.isdir(p) and hasattr(os, "add_dll_directory"):
+                        try:
+                            os.add_dll_directory(p)
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+
+        try:
+            import win32ui  # type: ignore  # noqa: F401
+
+            return
+        except Exception as exc:
+            if os.environ.get("BRIDGE_PYWIN32_FIXED") == "1":
+                return
+            if "win32ui" not in str(exc) and "DLL load failed" not in str(exc):
+                return
+            print("[修复] 检测到当前 pywin32 缺少 mfc140u.dll，自动安装内置完整运行库的 pywin32==311 ...")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pip",
+                    "install",
+                    "--force-reinstall",
+                    "--no-deps",
+                    "-i",
+                    "https://pypi.tuna.tsinghua.edu.cn/simple",
+                    "pywin32==311",
+                ],
+                check=False,
+            )
+            if proc.returncode == 0:
+                print("[修复] pywin32==311 安装完成，自动重新加载桥接进程...")
+                env = dict(os.environ)
+                env["BRIDGE_PYWIN32_FIXED"] = "1"
+                rc = subprocess.call([sys.executable] + sys.argv, env=env)
+                sys.exit(rc)
+
     def _import_wx(self):
+        self._ensure_pywin32_ready()
         errors = []
 
         # 1. 优先使用 wechatauto (wechatauto-replica)，原生适配微信 4.1.12 ~ 4.2.1+
