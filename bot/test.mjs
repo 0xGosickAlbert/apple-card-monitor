@@ -873,6 +873,44 @@ async function runTests() {
       assert.ok(elapsed < 220, `3 张卡应并发拉取（实际耗时 ${elapsed}ms）`);
     });
 
+    await test("14. 多币种余额默认提取 USD 子账户 + 账单 price_usd / BTC聪整数解析", async () => {
+      const { BitrefillClient, extractInvoicePayment } = await import("./bitrefill-client.mjs");
+      const bf = new BitrefillClient({ apiKey: "dummy_test_key" });
+      bf._request = async () => ({
+        data: {
+          balance: 0,
+          currency: "BTC",
+          decimals: 8,
+          balances: [
+            { currency: "BTC", balance: 0, primary: true },
+            { currency: "EUR", balance: 12.5, primary: false },
+            { currency: "USD", balance: 88.6, primary: false },
+          ],
+        },
+      });
+
+      const bal = await bf.getBalance();
+      assert.equal(bal.currency, "USD");
+      assert.equal(bal.balance, 88.6);
+      assert.equal(bal.primaryCurrency, "BTC");
+      assert.equal(bal.otherBalances.length, 1);
+      assert.equal(bal.otherBalances[0].currency, "EUR");
+
+      // 优先取 price_usd 避免把 BTC 聪整数 21857 错当金额
+      const p1 = extractInvoicePayment({
+        payment: { currency: "BTC", price: 21857, amount: "0.00021857", decimals: 8, price_usd: 10.5 },
+      });
+      assert.equal(p1.currency, "USD");
+      assert.equal(p1.price, 10.5);
+
+      // 无 price_usd 时正确取 BTC 可读小数
+      const p2 = extractInvoicePayment({
+        payment: { currency: "BTC", price: 21857, decimals: 8 },
+      });
+      assert.equal(p2.currency, "BTC");
+      assert.ok(Math.abs(p2.price - 0.00021857) < 1e-10);
+    });
+
     console.log(`\n🎉 全部 ${passed} 项端到端自测通过！`);
   } finally {
     db.close();

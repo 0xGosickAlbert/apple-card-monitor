@@ -180,6 +180,37 @@ export class BitrefillApiError extends Error {
   }
 }
 
+/**
+ * 精准解析 Bitrefill 账单实付金额与币种（优先 USD，并正确处理 BTC 聪整数）
+ */
+export function extractInvoicePayment(invoice) {
+  const pay = invoice?.payment || {};
+  const rawCur = String(pay.currency || "USD").toUpperCase();
+  const priceUsd = Number(pay.price_usd);
+
+  if (Number.isFinite(priceUsd) && priceUsd > 0) {
+    return { price: priceUsd, currency: "USD", rawCurrency: rawCur };
+  }
+
+  const amountNum = Number(pay.amount);
+  if (Number.isFinite(amountNum) && amountNum > 0) {
+    return { price: amountNum, currency: rawCur, rawCurrency: rawCur };
+  }
+
+  let priceNum = Number(pay.price ?? 0);
+  const decimals = Number(pay.decimals);
+  if (
+    rawCur === "BTC" &&
+    Number.isFinite(priceNum) &&
+    Number.isInteger(priceNum) &&
+    priceNum >= 1 &&
+    decimals === 8
+  ) {
+    priceNum = priceNum / 1e8;
+  }
+  return { price: Number.isFinite(priceNum) ? priceNum : 0, currency: rawCur, rawCurrency: rawCur };
+}
+
 export class BitrefillClient {
   constructor(cfg = {}) {
     this.apiBase = (cfg.apiBase || DEFAULT_API_BASE).replace(/\/+$/, "");
@@ -318,19 +349,47 @@ export class BitrefillClient {
     return this._request("/ping");
   }
 
-  async getBalance({ maxAgeMs = 0 } = {}) {
+  async getBalance({ maxAgeMs = 0, preferredCurrency = "USD" } = {}) {
     const now = Date.now();
-    if (maxAgeMs > 0 && this._balanceCache && now - this._balanceCache.fetchedAt < maxAgeMs) {
+    const targetCur = String(preferredCurrency || "USD").toUpperCase();
+    if (
+      maxAgeMs > 0 &&
+      this._balanceCache &&
+      this._balanceCache.preferredCurrency === targetCur &&
+      now - this._balanceCache.fetchedAt < maxAgeMs
+    ) {
       return this._balanceCache.data;
     }
     const res = await this._request("/accounts/balance");
     const d = res?.data || {};
-    const info = {
-      balance: Number(d.balance ?? 0),
+    const list = Array.isArray(d.balances)
+      ? d.balances.map((b) => ({
+          currency: String(b.currency || "").toUpperCase(),
+          balance: Number(b.balance ?? 0),
+          primary: Boolean(b.primary),
+        }))
+      : [];
+
+    const primaryItem = list.find((b) => b.primary) || {
       currency: String(d.currency || "USD").toUpperCase(),
+      balance: Number(d.balance ?? 0),
+      primary: true,
+    };
+
+    const preferredItem = list.find((b) => b.currency === targetCur);
+    const chosen = preferredItem || primaryItem;
+    const otherBalances = list.filter((b) => b.currency !== chosen.currency && b.balance > 0);
+
+    const info = {
+      balance: Number(chosen.balance ?? 0),
+      currency: String(chosen.currency || targetCur).toUpperCase(),
+      primaryCurrency: primaryItem.currency,
+      primaryBalance: Number(primaryItem.balance ?? 0),
+      balances: list,
+      otherBalances,
       raw: d,
     };
-    this._balanceCache = { fetchedAt: now, data: info };
+    this._balanceCache = { fetchedAt: now, preferredCurrency: targetCur, data: info };
     return info;
   }
 
@@ -515,7 +574,13 @@ export class BitrefillClient {
   /**
    * 预创建未支付发票（auto_pay: false，绝对不扣钱，返回实时库存校验与精确实付金额）
    */
-  async createInvoice({ productId, packageId = null, value = null, quantity = 1 }) {
+  async createInvoice({
+    productId,
+    packageId = null,
+    value = null,
+    quantity = 1,
+    balanceCurrency = "USD",
+  }) {
     const item = {
       product_id: productId,
       quantity: Number(quantity) || 1,
@@ -531,6 +596,7 @@ export class BitrefillClient {
       body: {
         products: [item],
         payment_method: "balance",
+        balance_currency: String(balanceCurrency || "USD").toUpperCase(),
         auto_pay: false,
       },
       timeoutMs: Math.max(this.timeoutMs, 20000),

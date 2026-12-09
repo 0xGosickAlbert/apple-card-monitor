@@ -9,6 +9,7 @@ import {
 } from "./catalog.mjs";
 import { getShanghaiTimeParts } from "./db.mjs";
 import { queryCountryOverview, queryQuote } from "./pricing.mjs";
+import { extractInvoicePayment } from "./bitrefill-client.mjs";
 
 const SEP = "--------------------";
 
@@ -1539,21 +1540,33 @@ export class CommandEngine {
       return "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
     }
     try {
-      const bal = await this.bitrefill.getBalance();
+      const bal = await this.bitrefill.getBalance({ preferredCurrency: "USD" });
       const { estCny } = this._estimateUsdAndCny({
         payPrice: bal.balance,
         payCurrency: bal.currency,
       });
+      const otherText =
+        Array.isArray(bal.otherBalances) && bal.otherBalances.length
+          ? bal.otherBalances.map((b) => formatPayAmount(b.balance, b.currency)).join(" / ")
+          : "";
+      const primaryHint =
+        bal.primaryCurrency &&
+        bal.primaryCurrency !== "USD" &&
+        Number(bal.primaryBalance || 0) === 0
+          ? `提示: Bitrefill 账号当前主币种为 ${bal.primaryCurrency}，如扣款报余额不足请在官网 Account→Balance 切为 USD`
+          : null;
       const lines = [
         "----Bitrefill 账户余额------",
         `#${formatPayAmount(bal.balance, bal.currency)}${estCny !== null ? ` (约 ¥${money(estCny)})` : ""}`,
         SEP,
+        otherText ? `其他子账户: ${otherText}` : null,
         `接口模式: ${this.bitrefill.getAuthMode() === "business_basic" ? "Business API" : "Personal API"}`,
         `单笔限额: 最多 ${this.config.bitrefill?.maxQty || 5} 张 / $${this.config.bitrefill?.maxAmountUsd || 200}`,
         `独立代理: ${this.config.bitrefill?.proxy ? "已启用" : "直连"}`,
+        primaryHint,
         SEP,
         `操作人: ${actor}`,
-      ];
+      ].filter(Boolean);
       return lines.join("\n");
     } catch (err) {
       return `----余额查询失败------\n${err.message}`;
@@ -1649,19 +1662,21 @@ export class CommandEngine {
 
       const denom = this.bitrefill.matchDenomination(product, faceValue);
 
-      // 预下单（auto_pay: false，不扣钱）与余额查询并发执行，节省一轮海外往返耗时
+      // 预下单（auto_pay: false，不扣钱）与 USD 余额查询并发执行，节省一轮海外往返耗时
       const [invoice, balanceInfo] = await Promise.all([
         this.bitrefill.createInvoice({
           productId: product.id,
           packageId: denom.packageId,
           value: denom.packageId ? null : denom.value,
           quantity,
+          balanceCurrency: "USD",
         }),
-        this.bitrefill.getBalance({ maxAgeMs: 15000 }).catch(() => null),
+        this.bitrefill.getBalance({ maxAgeMs: 15000, preferredCurrency: "USD" }).catch(() => null),
       ]);
 
-      const payPrice = Number(invoice?.payment?.price ?? 0);
-      const payCurrency = String(invoice?.payment?.currency || "USD").toUpperCase();
+      const parsedPay = extractInvoicePayment(invoice);
+      const payPrice = parsedPay.price;
+      const payCurrency = parsedPay.currency;
       const { estUsd, estCny } = this._estimateUsdAndCny({
         payPrice,
         payCurrency,
