@@ -66,7 +66,7 @@ const ORDER_BOOK_HEADERS = [
   "面值",
   "货币",
   "数量",
-  "卡密摘要",
+  "卡密",
   "单张成本(¥)",
   "总成本(¥)",
   "参考售价(¥)",
@@ -88,7 +88,7 @@ const LEDGER_HEADERS = [
   "面值",
   "货币",
   "卡片ID",
-  "卡密脱敏",
+  "卡密",
   "单张成本(¥)",
   "参考售价(¥)",
   "预计净利(¥)",
@@ -259,11 +259,114 @@ export class InventoryDB {
       this.db.exec(`ALTER TABLE cards ADD COLUMN order_no TEXT NOT NULL DEFAULT ''`);
     }
 
-    // 启动时确保 CSV 表头和汇总文件存在，方便用户直接在 NAS 文件管理查看
+    // 启动时从 SQLite 主库同步重建本地 CSV 台账（含历史记录完整明文卡密），方便直接在 NAS 文件管理查阅
     if (this.logsDir) {
-      this._ensureCsvHeader(path.join(this.logsDir, "order_book.csv"), ORDER_BOOK_HEADERS);
-      this._ensureCsvHeader(path.join(this.logsDir, "stock_ledger.csv"), LEDGER_HEADERS);
+      this._rebuildAllCsvFromDb();
+    }
+  }
+
+  _rebuildAllCsvFromDb() {
+    if (!this.logsDir) return;
+    try {
+      fs.mkdirSync(path.join(this.logsDir, "daily"), { recursive: true });
+
+      const cardCodeMap = new Map();
+      for (const c of this.db.prepare(`SELECT id, code FROM cards`).all()) {
+        cardCodeMap.set(Number(c.id), String(c.code || ""));
+      }
+
+      // 1. 重建 order_book.csv（完整明文卡密）
+      const orderRows = this.db
+        .prepare(`SELECT * FROM order_book ORDER BY created_at ASC, rowid ASC`)
+        .all();
+      let orderContent = "\uFEFF" + csvLine(ORDER_BOOK_HEADERS);
+      for (const r of orderRows) {
+        let plainCodes = "";
+        try {
+          const ids = JSON.parse(r.card_ids || "[]");
+          if (Array.isArray(ids) && ids.length > 0) {
+            plainCodes = ids
+              .map((id) => cardCodeMap.get(Number(id)) || "")
+              .filter(Boolean)
+              .join(" / ");
+          }
+        } catch {
+          plainCodes = "";
+        }
+        const sh = getShanghaiTimeParts(r.created_at);
+        orderContent += csvLine([
+          sh.dateTime,
+          r.event_date || sh.date,
+          r.event_month || sh.month,
+          r.order_no,
+          ACTION_LABEL[r.action] || r.action,
+          r.brand,
+          r.country,
+          Number(r.face_value),
+          r.currency,
+          Number(r.quantity || 0),
+          plainCodes || r.codes_summary || "",
+          r.cost_cny ?? "",
+          r.total_cost_cny ?? "",
+          r.ref_price_cny ?? "",
+          r.profit_cny ?? "",
+          r.source || "",
+          r.note || "",
+          r.actor || "",
+          r.chat_id || "",
+        ]);
+      }
+      fs.writeFileSync(path.join(this.logsDir, "order_book.csv"), orderContent, "utf8");
+
+      // 2. 重建 stock_ledger.csv 与 daily/YYYY-MM-DD.csv（完整明文卡密）
+      const eventRows = this.db
+        .prepare(
+          `SELECT e.*, c.code AS plain_code
+           FROM stock_events e
+           LEFT JOIN cards c ON c.id = e.card_id
+           ORDER BY e.id ASC`
+        )
+        .all();
+      let ledgerContent = "\uFEFF" + csvLine(LEDGER_HEADERS);
+      const dailyMap = new Map();
+      for (const r of eventRows) {
+        const sh = getShanghaiTimeParts(r.created_at);
+        const dateKey = r.event_date || sh.date;
+        const line = csvLine([
+          sh.dateTime,
+          dateKey,
+          r.event_month || sh.month,
+          r.order_no,
+          ACTION_LABEL[r.event_type] || r.event_type,
+          r.brand,
+          r.country,
+          Number(r.face_value),
+          r.currency,
+          r.card_id ?? "",
+          r.plain_code || r.code_masked || "",
+          r.cost_cny ?? "",
+          r.ref_price_cny ?? "",
+          r.profit_cny ?? "",
+          r.source || "",
+          r.note || "",
+          r.actor || "",
+          r.chat_id || "",
+        ]);
+        ledgerContent += line;
+        if (!dailyMap.has(dateKey)) {
+          dailyMap.set(dateKey, "\uFEFF" + csvLine(LEDGER_HEADERS));
+        }
+        dailyMap.set(dateKey, dailyMap.get(dateKey) + line);
+      }
+      fs.writeFileSync(path.join(this.logsDir, "stock_ledger.csv"), ledgerContent, "utf8");
+      for (const [dateKey, content] of dailyMap.entries()) {
+        fs.writeFileSync(path.join(this.logsDir, "daily", `${dateKey}.csv`), content, "utf8");
+      }
+
+      // 3. 重建 stats_summary.csv
       this._rewriteStatsSummaryCsv();
+    } catch (err) {
+      console.warn("⚠️ 重建本地明文 CSV 台账失败:", err.message);
     }
   }
 
@@ -418,7 +521,7 @@ export class InventoryDB {
         Number(faceValue),
         currency,
         c.id,
-        cMasked,
+        c.code,
         cCost ?? "",
         refPriceCny ?? "",
         perCardProfit ?? "",
@@ -429,6 +532,7 @@ export class InventoryDB {
       ]);
     }
 
+    const plainCodesSummary = cards.map((c) => c.code).join(" / ");
     const orderCsvRow = [
       sh.dateTime,
       sh.date,
@@ -440,7 +544,7 @@ export class InventoryDB {
       Number(faceValue),
       currency,
       qty,
-      codesSummary,
+      plainCodesSummary,
       avgUnitCost ?? "",
       totalCostCny ?? "",
       refPriceCny ?? "",
