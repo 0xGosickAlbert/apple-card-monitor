@@ -27,6 +27,14 @@ function parseList(val) {
     .filter(Boolean);
 }
 
+function parseCommaList(val) {
+  if (!val) return [];
+  return String(val)
+    .split(/[,，;；]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 function resolveDefaultDbPath() {
   if (fs.existsSync("/data") && fs.statSync("/data").isDirectory()) {
     return "/data/inventory.db";
@@ -61,13 +69,34 @@ export async function loadBotConfig(overrides = {}) {
     ).trim(),
     defaultMarginFactor: parseNumber(env.BOT_DEFAULT_MARGIN, 1.17),
     platformFeeRate: parseNumber(env.BOT_PLATFORM_FEE_RATE, 0.016),
-    allowedGroups: parseList(env.BOT_ALLOWED_GROUPS),
+    allowedGroups: parseCommaList(env.BOT_ALLOWED_GROUPS),
     allowPrivate: parseBool(env.BOT_ALLOW_PRIVATE, true),
     requireAtInGroup: parseBool(env.BOT_REQUIRE_AT_IN_GROUP, true),
     defaultBrand: (env.BOT_DEFAULT_BRAND || "apple").trim().toLowerCase(),
     consoleToken: (env.BOT_CONSOLE_TOKEN || "").trim(),
     minSendIntervalMs: Math.max(300, parseNumber(env.BOT_MIN_SEND_INTERVAL_MS, 1200)),
     ignoreOlderThanSec: Math.max(10, parseNumber(env.BOT_IGNORE_OLDER_SEC, 90)),
+    bitrefill: {
+      apiKey: (env.BITREFILL_API_KEY || "").trim(),
+      apiId: (env.BITREFILL_API_ID || "").trim(),
+      apiSecret: (env.BITREFILL_API_SECRET || "").trim(),
+      apiBase: (env.BITREFILL_API_BASE || "https://api.bitrefill.com/v2").trim(),
+      proxy: (env.BITREFILL_PROXY || "").trim(),
+      buyAdmins:
+        env.BITREFILL_BUY_ADMINS !== undefined
+          ? parseCommaList(env.BITREFILL_BUY_ADMINS)
+          : ["Guldan-Warlock"],
+      buyAllowedGroups:
+        env.BITREFILL_BUY_ALLOWED_GROUPS !== undefined
+          ? parseCommaList(env.BITREFILL_BUY_ALLOWED_GROUPS)
+          : ["Card库存管理"],
+      buyGroupOnly: parseBool(env.BITREFILL_BUY_GROUP_ONLY, true),
+      maxQty: Math.max(1, Math.min(20, Math.floor(parseNumber(env.BITREFILL_MAX_QTY, 5)))),
+      maxAmountUsd: Math.max(1, parseNumber(env.BITREFILL_MAX_AMOUNT_USD, 200)),
+      confirmTtlSec: Math.max(30, Math.min(600, Math.floor(parseNumber(env.BITREFILL_CONFIRM_TTL_SEC, 180)))),
+      pollAttempts: Math.max(3, Math.min(30, Math.floor(parseNumber(env.BITREFILL_POLL_ATTEMPTS, 15)))),
+      pollIntervalMs: Math.max(500, Math.min(5000, Math.floor(parseNumber(env.BITREFILL_POLL_INTERVAL_MS, 1800)))),
+    },
     wechat: {
       mode: ["ws", "webhook", "both", "off"].includes(rawMode) ? rawMode : "off",
       padUrl: wechatPadUrl,

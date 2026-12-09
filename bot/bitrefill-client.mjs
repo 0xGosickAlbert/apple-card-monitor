@@ -1,0 +1,570 @@
+import http from "node:http";
+import https from "node:https";
+import tls from "node:tls";
+import { detectBrandSeries, normalizeCountry } from "../scripts/utils.mjs";
+
+const DEFAULT_API_BASE = "https://api.bitrefill.com/v2";
+
+// 品牌对应的检索关键词（优先覆盖主流国家商品）
+const BRAND_SEARCH_QUERIES = {
+  apple: ["apple", "itunes"],
+  playstation: ["playstation"],
+  xbox: ["xbox"],
+  steam: ["steam"],
+  nintendo: ["nintendo"],
+  uber: ["uber"],
+  roblox: ["roblox"],
+  blizzard: ["blizzard", "battle.net"],
+};
+
+const SLEEP = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 零外部依赖 HTTP/HTTPS 请求封装（支持独立 HTTP CONNECT 代理，不干扰微信容器网络）
+ */
+function requestViaProxy({ url, method = "GET", headers = {}, body = null, proxyUrl, timeoutMs = 15000 }) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const proxy = new URL(proxyUrl);
+    const targetPort = Number(target.port) || (target.protocol === "https:" ? 443 : 80);
+    const proxyPort = Number(proxy.port) || (proxy.protocol === "https:" ? 443 : 80);
+
+    let settled = false;
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(val);
+    };
+
+    const proxyHeaders = {
+      Host: `${target.hostname}:${targetPort}`,
+    };
+    if (proxy.username || proxy.password) {
+      const auth = Buffer.from(
+        `${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`
+      ).toString("base64");
+      proxyHeaders["Proxy-Authorization"] = `Basic ${auth}`;
+    }
+
+    const connectReq = http.request({
+      host: proxy.hostname,
+      port: proxyPort,
+      method: "CONNECT",
+      path: `${target.hostname}:${targetPort}`,
+      headers: proxyHeaders,
+    });
+
+    const timer = setTimeout(() => {
+      try {
+        connectReq.destroy();
+      } catch {
+        // ignore
+      }
+      finish(new Error(`代理请求超时 (${timeoutMs}ms)`));
+    }, timeoutMs);
+
+    connectReq.on("error", (err) => finish(new Error(`代理连接失败: ${err.message}`)));
+
+    connectReq.on("connect", (res, socket) => {
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        finish(new Error(`代理 CONNECT 失败: HTTP ${res.statusCode}`));
+        return;
+      }
+
+      const sendRequest = (stream) => {
+        const reqHeaders = { ...headers };
+        const bodyBuf = body !== null && body !== undefined ? Buffer.from(body, "utf8") : null;
+        if (bodyBuf && !reqHeaders["Content-Length"]) {
+          reqHeaders["Content-Length"] = String(bodyBuf.length);
+        }
+
+        const mod = target.protocol === "https:" ? https : http;
+        const req = mod.request(
+          {
+            hostname: target.hostname,
+            port: targetPort,
+            path: `${target.pathname}${target.search}`,
+            method,
+            headers: reqHeaders,
+            createConnection: () => stream,
+          },
+          (resp) => {
+            const chunks = [];
+            resp.on("data", (c) => chunks.push(c));
+            resp.on("end", () => {
+              const rawText = Buffer.concat(chunks).toString("utf8");
+              finish(null, {
+                status: resp.statusCode || 0,
+                headers: resp.headers,
+                text: rawText,
+              });
+            });
+            resp.on("error", (err) => finish(err));
+          }
+        );
+
+        req.on("error", (err) => finish(err));
+        if (bodyBuf) req.write(bodyBuf);
+        req.end();
+      };
+
+      if (target.protocol === "https:") {
+        const tlsSocket = tls.connect({
+          socket,
+          servername: target.hostname,
+        });
+        tlsSocket.on("error", (err) => finish(new Error(`TLS 握手失败: ${err.message}`)));
+        sendRequest(tlsSocket);
+      } else {
+        sendRequest(socket);
+      }
+    });
+
+    connectReq.end();
+  });
+}
+
+async function requestDirect({ url, method = "GET", headers = {}, body = null, timeoutMs = 15000 }) {
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: body !== null && body !== undefined ? body : undefined,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await res.text();
+  const outHeaders = {};
+  res.headers.forEach((v, k) => {
+    outHeaders[k.toLowerCase()] = v;
+  });
+  return { status: res.status, headers: outHeaders, text };
+}
+
+export class BitrefillApiError extends Error {
+  constructor(message, { status = 0, errorCode = "", raw = null } = {}) {
+    super(message);
+    this.name = "BitrefillApiError";
+    this.status = status;
+    this.errorCode = errorCode;
+    this.raw = raw;
+  }
+}
+
+export class BitrefillClient {
+  constructor(cfg = {}) {
+    this.apiBase = (cfg.apiBase || DEFAULT_API_BASE).replace(/\/+$/, "");
+    this.apiKey = (cfg.apiKey || "").trim();
+    this.apiId = (cfg.apiId || "").trim();
+    this.apiSecret = (cfg.apiSecret || "").trim();
+    this.proxy = (cfg.proxy || "").trim();
+    this.timeoutMs = Math.max(5000, Number(cfg.timeoutMs) || 15000);
+    this.cacheTtlMs = Math.max(60000, Number(cfg.cacheTtlMs) || 60 * 60 * 1000);
+
+    // 品牌商品列表缓存：brand -> { fetchedAt, items: [...] }
+    this._brandCache = new Map();
+    // 商品详情短缓存（3分钟，减少高频查价开销）
+    this._detailCache = new Map();
+  }
+
+  /**
+   * 运行期热更新 API 密钥与独立代理配置（供管理后台免改 .env 保存后立即生效）
+   */
+  updateConfig(cfg = {}) {
+    if (cfg.apiBase !== undefined && String(cfg.apiBase).trim()) {
+      this.apiBase = String(cfg.apiBase).trim().replace(/\/+$/, "");
+    }
+    if (cfg.apiKey !== undefined) this.apiKey = String(cfg.apiKey || "").trim();
+    if (cfg.apiId !== undefined) this.apiId = String(cfg.apiId || "").trim();
+    if (cfg.apiSecret !== undefined) this.apiSecret = String(cfg.apiSecret || "").trim();
+    if (cfg.proxy !== undefined) this.proxy = String(cfg.proxy || "").trim();
+    this._brandCache.clear();
+    this._detailCache.clear();
+  }
+
+  isConfigured() {
+    return Boolean(this.apiKey || (this.apiId && this.apiSecret));
+  }
+
+  getAuthMode() {
+    if (this.apiId && this.apiSecret) return "business_basic";
+    if (this.apiKey) return "personal_bearer";
+    return "unconfigured";
+  }
+
+  _buildHeaders() {
+    const headers = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    if (this.apiId && this.apiSecret) {
+      const token = Buffer.from(`${this.apiId}:${this.apiSecret}`).toString("base64");
+      headers.Authorization = `Basic ${token}`;
+    } else if (this.apiKey) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    } else {
+      throw new BitrefillApiError("未配置 BITREFILL_API_KEY（或 Business API 凭证）", {
+        errorCode: "not_configured",
+      });
+    }
+    return headers;
+  }
+
+  async _request(endpoint, { method = "GET", body = null, timeoutMs = null, retries = null } = {}) {
+    const url = `${this.apiBase}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
+    const headers = this._buildHeaders();
+    const payload = body !== null && body !== undefined ? JSON.stringify(body) : null;
+    const effectiveTimeout = timeoutMs || this.timeoutMs;
+    // 仅 GET 允许自动重试，POST 写操作严禁盲目重试以防重复下单/扣款
+    const maxAttempts = retries !== null ? retries : method === "GET" ? 2 : 1;
+
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const resp = this.proxy
+          ? await requestViaProxy({
+              url,
+              method,
+              headers,
+              body: payload,
+              proxyUrl: this.proxy,
+              timeoutMs: effectiveTimeout,
+            })
+          : await requestDirect({
+              url,
+              method,
+              headers,
+              body: payload,
+              timeoutMs: effectiveTimeout,
+            });
+
+        let parsed = null;
+        try {
+          parsed = resp.text ? JSON.parse(resp.text) : {};
+        } catch {
+          parsed = { message: resp.text.slice(0, 300) };
+        }
+
+        if (resp.status >= 200 && resp.status < 300) {
+          return parsed;
+        }
+
+        const errorCode = String(parsed?.error_code || parsed?.error || "").trim();
+        const msg = String(parsed?.message || `HTTP ${resp.status}`).trim();
+        const apiErr = new BitrefillApiError(msg, {
+          status: resp.status,
+          errorCode,
+          raw: parsed,
+        });
+
+        // 4xx 业务错误直接抛出不重试；5xx 且为 GET 时重试一次
+        if (resp.status >= 500 && attempt < maxAttempts) {
+          lastErr = apiErr;
+          await SLEEP(800);
+          continue;
+        }
+        throw apiErr;
+      } catch (err) {
+        if (err instanceof BitrefillApiError) {
+          throw err;
+        }
+        lastErr = err;
+        if (attempt < maxAttempts) {
+          await SLEEP(800);
+          continue;
+        }
+        throw new BitrefillApiError(`Bitrefill 网络请求失败: ${err.message}`, {
+          errorCode: "network_error",
+        });
+      }
+    }
+    throw lastErr || new BitrefillApiError("未知请求错误");
+  }
+
+  async ping() {
+    return this._request("/ping");
+  }
+
+  async getBalance() {
+    const res = await this._request("/accounts/balance");
+    const d = res?.data || {};
+    return {
+      balance: Number(d.balance ?? 0),
+      currency: String(d.currency || "USD").toUpperCase(),
+      raw: d,
+    };
+  }
+
+  async getProductDetail(productId, { forceFresh = false } = {}) {
+    const now = Date.now();
+    const cached = this._detailCache.get(productId);
+    if (!forceFresh && cached && now - cached.fetchedAt < 3 * 60 * 1000) {
+      return cached.data;
+    }
+    const res = await this._request(`/products/${encodeURIComponent(productId)}`);
+    const data = res?.data;
+    if (!data) {
+      throw new BitrefillApiError(`商品 ${productId} 返回为空`, { errorCode: "not_found" });
+    }
+    this._detailCache.set(productId, { fetchedAt: now, data });
+    return data;
+  }
+
+  async _fetchBrandCatalog(brand) {
+    const now = Date.now();
+    const cached = this._brandCache.get(brand);
+    if (cached && now - cached.fetchedAt < this.cacheTtlMs) {
+      return cached.items;
+    }
+
+    const queries = BRAND_SEARCH_QUERIES[brand] || [brand];
+    const byId = new Map();
+
+    for (const q of queries) {
+      const res = await this._request(
+        `/products/search?q=${encodeURIComponent(q)}&limit=50&include_test_products=false`
+      );
+      for (const item of res?.data || []) {
+        const name = item.name || item.base_name || "";
+        const detected = detectBrandSeries(name);
+        if (detected !== brand) continue;
+        // 排除非官方礼品卡的衍生商品（如订阅/流媒体混杂），尽量按标准卡优先
+        const country = normalizeCountry(item.country_code || item.country, name);
+        if (!country) continue;
+        if (!byId.has(item.id)) {
+          byId.set(item.id, {
+            id: item.id,
+            name,
+            country,
+            currency: String(item.currency || "").toUpperCase(),
+            in_stock: Boolean(item.in_stock ?? true),
+            packages: item.packages || [],
+            range: item.range || null,
+          });
+        }
+      }
+    }
+
+    const items = [...byId.values()];
+    this._brandCache.set(brand, { fetchedAt: now, items });
+    return items;
+  }
+
+  /**
+   * 按品牌+国家匹配 Bitrefill 可购买商品，并拉取最新详情（校验库存与面值）
+   */
+  async resolveProduct({ brand, country, isTest = false }) {
+    if (isTest) {
+      const detail = await this.getProductDetail("test-gift-card-code", { forceFresh: true });
+      return {
+        id: detail.id || "test-gift-card-code",
+        name: detail.name || "Test Gift Card Code",
+        country: "TEST",
+        currency: String(detail.currency || "USD").toUpperCase(),
+        inStock: Boolean(detail.in_stock ?? true),
+        packages: detail.packages || [],
+        range: detail.range || null,
+      };
+    }
+
+    const items = await this._fetchBrandCatalog(brand);
+    const targetCountry = String(country || "").toUpperCase();
+    const candidates = items.filter((it) => it.country === targetCountry);
+
+    if (!candidates.length) {
+      throw new BitrefillApiError(
+        `当前 Bitrefill API 账号未开放 ${brand.toUpperCase()} ${targetCountry} 商品（可能受地区/B2B权限限制）`,
+        { errorCode: "not_available" }
+      );
+    }
+
+    // 多候选时优先选有货、标准命名且无订阅字样的商品
+    candidates.sort((a, b) => {
+      const score = (x) => {
+        let s = 0;
+        if (x.in_stock) s += 100;
+        const low = `${x.id} ${x.name}`.toLowerCase();
+        if (/subscription|prime|plus|pass|gold|ultimate|music|tv/.test(low)) s -= 30;
+        if (low.startsWith(`${brand}-`) || low.includes("gift")) s += 10;
+        return s;
+      };
+      return score(b) - score(a);
+    });
+
+    const chosen = candidates[0];
+    const detail = await this.getProductDetail(chosen.id, { forceFresh: true });
+    return {
+      id: detail.id || chosen.id,
+      name: detail.name || chosen.name,
+      country: targetCountry,
+      currency: String(detail.currency || chosen.currency || "USD").toUpperCase(),
+      inStock: Boolean(detail.in_stock ?? chosen.in_stock),
+      packages: detail.packages || chosen.packages || [],
+      range: detail.range || chosen.range || null,
+    };
+  }
+
+  /**
+   * 将目标面值匹配为固定 package_id 或区间 value
+   */
+  matchDenomination(product, faceValue) {
+    const fv = Number(faceValue);
+    if (!(fv > 0)) {
+      throw new BitrefillApiError(`无效面值: ${faceValue}`, { errorCode: "invalid_value" });
+    }
+
+    const pkgs = Array.isArray(product.packages) ? product.packages : [];
+    const exactPkg = pkgs.find((p) => Math.abs(Number(p.value) - fv) < 1e-6);
+    if (exactPkg) {
+      const pkgId = exactPkg.id || exactPkg.package_id;
+      if (pkgId) {
+        return { mode: "package", packageId: pkgId, value: fv };
+      }
+    }
+
+    const rng = product.range;
+    if (rng && Number(rng.min) > 0 && Number(rng.max) >= Number(rng.min)) {
+      const min = Number(rng.min);
+      const max = Number(rng.max);
+      const step = Number(rng.step) > 0 ? Number(rng.step) : 1;
+      const inRange = fv >= min - 1e-6 && fv <= max + 1e-6;
+      const stepsFromMin = (fv - min) / step;
+      const onStep = Math.abs(stepsFromMin - Math.round(stepsFromMin)) < 1e-4;
+      if (inRange && onStep) {
+        return { mode: "range", packageId: null, value: fv };
+      }
+    }
+
+    const avail = pkgs
+      .map((p) => Number(p.value))
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+    const tips = [];
+    if (avail.length) tips.push(`固定面值: ${avail.join(" / ")} ${product.currency}`);
+    if (rng && Number(rng.min) > 0) {
+      tips.push(`区间面值: ${rng.min}~${rng.max} (步长${rng.step || 1}) ${product.currency}`);
+    }
+    throw new BitrefillApiError(
+      `${product.name} 不支持面值 ${fv} ${product.currency}${tips.length ? `。可选 ${tips.join("；")}` : ""}`,
+      { errorCode: "invalid_value" }
+    );
+  }
+
+  /**
+   * 预创建未支付发票（auto_pay: false，绝对不扣钱，返回实时库存校验与精确实付金额）
+   */
+  async createInvoice({ productId, packageId = null, value = null, quantity = 1 }) {
+    const item = {
+      product_id: productId,
+      quantity: Number(quantity) || 1,
+    };
+    if (packageId) {
+      item.package_id = packageId;
+    } else if (value !== null && value !== undefined) {
+      item.value = Number(value);
+    }
+
+    const res = await this._request("/invoices", {
+      method: "POST",
+      body: {
+        products: [item],
+        payment_method: "balance",
+        auto_pay: false,
+      },
+      timeoutMs: Math.max(this.timeoutMs, 20000),
+      retries: 1,
+    });
+
+    const inv = res?.data;
+    if (!inv || !inv.id) {
+      throw new BitrefillApiError("Bitrefill 未返回有效账单 ID", {
+        errorCode: "create_invoice_failed",
+        raw: res,
+      });
+    }
+    return inv;
+  }
+
+  /**
+   * 触发余额支付（仅对未支付的 balance 账单生效）
+   */
+  async payInvoice(invoiceId) {
+    const res = await this._request(`/invoices/${encodeURIComponent(invoiceId)}/pay`, {
+      method: "POST",
+      body: {},
+      timeoutMs: Math.max(this.timeoutMs, 25000),
+      retries: 1,
+    });
+    return res?.data || res;
+  }
+
+  async getInvoice(invoiceId) {
+    const res = await this._request(`/invoices/${encodeURIComponent(invoiceId)}`);
+    return res?.data || res;
+  }
+
+  async getOrder(orderId) {
+    const res = await this._request(`/orders/${encodeURIComponent(orderId)}`);
+    return res?.data || res;
+  }
+
+  /**
+   * 轮询发票直到终态，并拉取全部子订单的卡密/兑换信息
+   */
+  async waitAndFetchOrders(invoiceId, { maxAttempts = 15, intervalMs = 1800 } = {}) {
+    let invoice = null;
+    const finalInvoiceStatuses = new Set(["complete", "denied", "payment_error", "blocked"]);
+    const finalOrderStatuses = new Set(["delivered", "failed", "refunded"]);
+
+    for (let i = 0; i < maxAttempts; i++) {
+      invoice = await this.getInvoice(invoiceId);
+      const st = String(invoice?.status || "").toLowerCase();
+      const orders = Array.isArray(invoice?.orders) ? invoice.orders : [];
+      const allOrdersDone =
+        orders.length > 0 &&
+        orders.every((o) => finalOrderStatuses.has(String(o.status || "").toLowerCase()));
+
+      if (finalInvoiceStatuses.has(st) || allOrdersDone) {
+        break;
+      }
+      if (i < maxAttempts - 1) {
+        await SLEEP(intervalMs);
+      }
+    }
+
+    const orderSummaries = Array.isArray(invoice?.orders) ? invoice.orders : [];
+    const cards = [];
+    for (const os of orderSummaries) {
+      try {
+        const det = await this.getOrder(os.id);
+        const ri = det?.redemption_info || {};
+        cards.push({
+          orderId: det?.id || os.id,
+          status: String(det?.status || os.status || "unknown").toLowerCase(),
+          code: ri.code || "",
+          link: ri.link || "",
+          pin: ri.pin || "",
+          instructions: ri.instructions || "",
+          expirationDate: ri.expiration_date || "",
+          error: det?.error || "",
+          refund: det?.refund || null,
+        });
+      } catch (err) {
+        cards.push({
+          orderId: os.id,
+          status: String(os.status || "unknown").toLowerCase(),
+          code: "",
+          link: "",
+          pin: "",
+          instructions: "",
+          expirationDate: "",
+          error: err.message,
+          refund: null,
+        });
+      }
+    }
+
+    return { invoice, cards };
+  }
+}

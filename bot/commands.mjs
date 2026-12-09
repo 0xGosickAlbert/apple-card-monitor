@@ -31,6 +31,26 @@ function money(n) {
   return Number(n || 0).toFixed(2);
 }
 
+function formatPayAmount(amount, currency) {
+  const num = Number(amount);
+  const cur = String(currency || "").toUpperCase();
+  if (!Number.isFinite(num)) return "-";
+  if (cur === "BTC" || cur === "ETH") {
+    return `${Number(num.toFixed(8))} ${cur}`;
+  }
+  return `${num.toFixed(2)} ${cur || "USD"}`;
+}
+
+const BITREFILL_STATUS_ZH = {
+  pending_confirm: "待确认",
+  paying: "处理中",
+  complete: "已完成",
+  partial: "部分成功",
+  failed: "失败",
+  expired: "已过期",
+  cancelled: "已取消",
+};
+
 function shiftDays(dateStr, deltaDays) {
   const [y, m, d] = dateStr.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
@@ -39,23 +59,49 @@ function shiftDays(dateStr, deltaDays) {
 }
 
 /**
- * 去除微信群 @机器人昵称 前缀（兼容微信 U+2005 特殊空格与换行 @）
+ * 群名规范化比对（忽略中间空格与大小写，避免 "Card库存管理" 与 "Card 库存管理" 误判）
+ */
+function normalizeGroupKey(name) {
+  return String(name || "")
+    .replace(/\s+/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+function groupListIncludes(list, chatId) {
+  if (!Array.isArray(list) || !list.length) return false;
+  const target = normalizeGroupKey(chatId);
+  if (!target) return false;
+  return list.some((g) => normalizeGroupKey(g) === target);
+}
+
+/**
+ * 去除微信群 @机器人昵称 前缀（兼容微信 U+2005/U+2006/U+200B/全角空格 与换行 @）
  */
 export function stripAtPrefix(rawText, botName = "") {
-  let text = String(rawText || "").replace(/\r\n/g, "\n").trim();
+  let text = String(rawText || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/^[\u200b\ufeff]+/, "")
+    .trim();
   let mentioned = false;
 
   if (botName) {
     const escaped = botName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`^@${escaped}[\\s\\u2005\\u00a0]*`, "i");
+    const re = new RegExp(`^@${escaped}[\\s\\u2005\\u2006\\u200b\\u3000\\u00a0]*`, "i");
     if (re.test(text)) {
       text = text.replace(re, "").trim();
       mentioned = true;
     }
   }
-  // 通用处理：@任意昵称 + 空格/U+2005/换行
-  if (!mentioned && /^@[^\s\u2005\u00a0\n]+[\s\u2005\u00a0]+/.test(text)) {
-    text = text.replace(/^@[^\s\u2005\u00a0\n]+[\s\u2005\u00a0]+/, "").trim();
+  // 通用处理：@任意昵称 + 微信特殊空格/普通空格/换行（支持昵称含普通空格后跟 U+2005 的微信原生 @ 格式）
+  if (!mentioned && /^@[^\n\u2005\u2006\u3000]{1,40}[\u2005\u2006\u3000\u00a0]+/.test(text)) {
+    text = text.replace(/^@[^\n\u2005\u2006\u3000]{1,40}[\u2005\u2006\u3000\u00a0]+/, "").trim();
+    mentioned = true;
+  }
+  if (!mentioned && /^@[^\s\u2005\u2006\u200b\u3000\u00a0\n]+[\s\u2005\u2006\u200b\u3000\u00a0]+/.test(text)) {
+    text = text
+      .replace(/^@[^\s\u2005\u2006\u200b\u3000\u00a0\n]+[\s\u2005\u2006\u200b\u3000\u00a0]+/, "")
+      .trim();
     mentioned = true;
   }
 
@@ -79,10 +125,10 @@ function tokenizeCommandLine(firstLine) {
   for (let i = 0; i < rawParts.length; i++) {
     const tk = rawParts[i];
 
-    // 首 token 连写指令+国家，例如 "入库AT" / "出库GB" / "查询AT" / "查价IE"
+    // 首 token 连写指令+国家，例如 "入库AT" / "出库GB" / "查询AT" / "查价IE" / "采购AT10"
     if (i === 0) {
       const cmdGlue = tk.match(
-        /^(入库|加卡|录卡|进货|出库|提取|取卡|发卡|提卡|查询|库存|查库存|查价|报价|统计|查单|退回|作废)([A-Za-z]{2,}(?:\d+(?:\.\d+)?)?)$/u
+        /^(入库|加卡|录卡|进货|出库|提取|取卡|发卡|提卡|查询|库存|查库存|查价|报价|统计|查单|退回|作废|采购|买卡|代买|买)([A-Za-z]{2,}(?:\d+(?:\.\d+)?)?)$/u
       );
       if (cmdGlue) {
         out.push(cmdGlue[1]);
@@ -97,12 +143,31 @@ function tokenizeCommandLine(firstLine) {
       }
     }
 
-    // 前置参数位兼容国家+面值连写，如 "AT10"、"GB20"、"IE50"（排除 LK12位订单号、长卡密以及查单/退回/作废指令）
+    // 前置参数位兼容国家+面值连写，如 "AT10"、"GB20"、"IE50"（排除 LK12位订单号、长卡密以及查单/退回/作废/确认/查买指令）
     const cmd0 = out[0] || "";
     const allowCountryFaceSplit =
-      !["查单", "订单", "查订单", "单号", "退回", "回库", "撤回出库", "撤销提取", "作废", "坏卡"].includes(
-        cmd0
-      );
+      ![
+        "查单",
+        "订单",
+        "查订单",
+        "单号",
+        "退回",
+        "回库",
+        "撤回出库",
+        "撤销提取",
+        "作废",
+        "坏卡",
+        "确认",
+        "确认买",
+        "确认采购",
+        "取消",
+        "取消买",
+        "取消采购",
+        "查买",
+        "采购单",
+        "买单",
+        "bf订单",
+      ].includes(cmd0);
     if (allowCountryFaceSplit && out.length >= 1 && out.length <= 2 && !/^LK\d{12}$/i.test(tk)) {
       const cn = tk.match(/^([A-Za-z]{2,3})(\d{1,6}(?:\.\d{1,2})?)$/);
       if (cn && resolveCountry(cn[1])) {
@@ -183,6 +248,15 @@ function buildHelpText(defaultMargin, feePct) {
     `设系数 AT 1.15 (默认${defaultMargin}, 费率${feePct}%)`,
     "锁站 AT statero (或 自动)",
     "规则 / 流水 [10] / 群ID",
+    SEP,
+    "Bitrefill 采购 (仅指定群内店主 @机器人 可用):",
+    "  余额  |  采购 AT 10 [数量] [入库]",
+    "  采购 测试 10  (免费测试卡演练)",
+    "  确认 <4位码>  |  取消 <4位码>  |  查买 [单号]",
+    SEP,
+    "待办提醒 (每次回复尾部自动展示):",
+    "  代办 <事情内容>  |  代办 (查看)",
+    "  完成代办 <编号>  |  清代办",
     SEP,
     "说明: 群内 @机器人 后发指令即可",
   ].join("\n");
@@ -282,17 +356,40 @@ function formatQuoteReply(q, skuStats, actor) {
 }
 
 export class CommandEngine {
-  constructor({ db, monitorStore, config }) {
+  constructor({ db, monitorStore, config, bitrefillClient = null }) {
     this.db = db;
     this.monitorStore = monitorStore;
     this.config = config;
+    this.bitrefill = bitrefillClient;
     this.defaultBrand = config.defaultBrand || "apple";
   }
 
   /**
-   * 统一消息入口，返回回复文本；返回 null 表示不触发（忽略普通群聊）
+   * 构建所有回复消息尾部的待办提醒区块（有则列出，无则显示「待办事项: 无」）
    */
-  handleMessage({
+  _buildTodoFooter() {
+    const openTodos = this.db.listTodos({ status: "open", limit: 15 });
+    if (!openTodos.length) {
+      return `${SEP}\n待办事项: 无`;
+    }
+    const lines = [SEP, "待办事项:"];
+    openTodos.forEach((t, idx) => {
+      lines.push(`${idx + 1}. [#${t.id}] ${t.content}`);
+    });
+    return lines.join("\n");
+  }
+
+  /**
+   * 统一消息入口（异步），返回回复文本；返回 null 表示不触发（忽略普通群聊）
+   * 任何有效回复尾部均自动附带当前待办事项
+   */
+  async handleMessage(params) {
+    const reply = await this._dispatchMessage(params);
+    if (!reply) return null;
+    return `${reply}\n${this._buildTodoFooter()}`;
+  }
+
+  async _dispatchMessage({
     text,
     chatId = "",
     senderId = "",
@@ -318,7 +415,7 @@ export class CommandEngine {
 
     // 「群ID」指令不受白名单限制，方便查看会话标识
     if (["群id", "chatid", "查看群id", "本群id"].includes(cmd)) {
-      const inWhite = this.config.allowedGroups.includes(chatId);
+      const inWhite = groupListIncludes(this.config.allowedGroups, chatId);
       return [
         "----会话信息------",
         `#${chatId || "(空)"}`,
@@ -343,7 +440,7 @@ export class CommandEngine {
     // 权限 / 白名单 / 群内 @机器人 门禁
     if (!isDirectCommand) {
       if (isGroup) {
-        if (this.config.allowedGroups.length > 0 && !this.config.allowedGroups.includes(chatId)) {
+        if (this.config.allowedGroups.length > 0 && !groupListIncludes(this.config.allowedGroups, chatId)) {
           return null;
         }
         if (this.config.requireAtInGroup && !mentioned) {
@@ -412,6 +509,71 @@ export class CommandEngine {
 
     if (["规则", "系数列表", "定价规则"].includes(cmd)) {
       return this.handleListRules(actor);
+    }
+
+    // ==================== 待办事项指令（支持连写与多行内容） ====================
+    if (["完成代办", "完成待办", "删代办", "删待办", "删除代办", "删除待办", "消代办", "消待办"].includes(cmd)) {
+      return this.handleTodoComplete({ tokens: tokens.slice(1), actor, chatId });
+    }
+    if (["清代办", "清空代办", "清待办", "清空待办"].includes(cmd)) {
+      return this.handleTodoClear({ actor, chatId });
+    }
+    if (["代办列表", "待办列表", "查代办", "查待办", "查看代办", "查看待办", "待办事项", "代办事项"].includes(cmd)) {
+      return this.handleTodoList({ actor });
+    }
+    const todoAddMatch = cleanText.match(/^(?:加代办|记代办|加待办|记待办|代办|待办|todo)(?:[\s:：]+([\s\S]*)|([^\s\d][\s\S]*))?$/iu);
+    if (todoAddMatch) {
+      const content = String(todoAddMatch[1] ?? todoAddMatch[2] ?? "").trim();
+      if (!content) {
+        return this.handleTodoList({ actor });
+      }
+      return this.handleTodoAdd({ content, actor, chatId });
+    }
+
+    // ==================== Bitrefill 采购指令（三重安全门禁） ====================
+    if (["余额", "查余额", "bf余额", "bitrefill余额"].includes(cmd)) {
+      const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
+      if (!gate.ok) return gate.reply;
+      return this.handleBitrefillBalance({ actor });
+    }
+
+    if (["采购", "买", "买卡", "代买", "bf买"].includes(cmd)) {
+      const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
+      if (!gate.ok) return gate.reply;
+      return this.handleBitrefillPrepare({
+        tokens: tokens.slice(1),
+        actor,
+        chatId,
+      });
+    }
+
+    if (["确认", "确认买", "确认采购"].includes(cmd)) {
+      const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
+      if (!gate.ok) return gate.reply;
+      return this.handleBitrefillConfirm({
+        tokens: tokens.slice(1),
+        actor,
+        chatId,
+      });
+    }
+
+    if (["取消", "取消买", "取消采购"].includes(cmd)) {
+      const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
+      if (!gate.ok) return gate.reply;
+      return this.handleBitrefillCancel({
+        tokens: tokens.slice(1),
+        actor,
+        chatId,
+      });
+    }
+
+    if (["查买", "采购单", "买单", "bf订单", "bf查单"].includes(cmd)) {
+      const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
+      if (!gate.ok) return gate.reply;
+      return this.handleBitrefillQuery({
+        tokens: tokens.slice(1),
+        actor,
+      });
     }
 
     // 快捷查价免前缀：支持 "AT 10" / "AT 10 1.2" 或带系列 "苹果 荷兰 100" / "ps 美区 50"
@@ -1198,5 +1360,657 @@ export class CommandEngine {
     }
     out.push(SEP, `记录客服: ${actor}`);
     return out.join("\n");
+  }
+
+  // ==================== 待办事项提醒指令处理 ====================
+
+  handleTodoAdd({ content, actor, chatId }) {
+    const todo = this.db.addTodo({ content, actor, chatId });
+    return [
+      "----已添加待办------",
+      `#${todo.id} ${todo.content}`,
+      SEP,
+      `消除方式: @机器人 完成代办 ${todo.id}`,
+      `记录客服: ${actor}`,
+    ].join("\n");
+  }
+
+  handleTodoList({ actor }) {
+    const open = this.db.listTodos({ status: "open", limit: 30 });
+    return [
+      "----待办清单------",
+      `#当前未完成 ${open.length} 条`,
+      SEP,
+      open.length
+        ? "消除方式: @机器人 完成代办 <编号>  |  清代办"
+        : "添加方式: @机器人 代办 <事情内容>",
+      `记录客服: ${actor}`,
+    ].join("\n");
+  }
+
+  handleTodoComplete({ tokens, actor, chatId }) {
+    if (!tokens.length) {
+      return "----格式错误------\n请提供待办编号，示例: 完成代办 1（支持一次填多个编号如 完成代办 1 2）";
+    }
+    const doneList = [];
+    const failedList = [];
+    for (const tk of tokens) {
+      const res = this.db.completeTodo(tk, { actor, chatId });
+      if (res.ok) {
+        doneList.push(`#${res.todo.id} ${res.todo.content}`);
+      } else {
+        failedList.push(tk);
+      }
+    }
+    if (!doneList.length) {
+      return `----未找到未完成待办------\n请检查编号是否正确: ${failedList.join("、")}`;
+    }
+    const lines = [
+      "----待办已完成------",
+      ...doneList.map((s) => `✓ ${s}`),
+    ];
+    if (failedList.length) {
+      lines.push(`未匹配编号: ${failedList.join("、")}`);
+    }
+    lines.push(SEP, `记录客服: ${actor}`);
+    return lines.join("\n");
+  }
+
+  handleTodoClear({ actor, chatId }) {
+    const res = this.db.clearTodos({ actor, chatId });
+    return [
+      "----待办已清空------",
+      `#本次消除 ${res.cleared} 条未完成待办`,
+      SEP,
+      `记录客服: ${actor}`,
+    ].join("\n");
+  }
+
+  // ==================== Bitrefill 采购权限校验与处理 ====================
+
+  _checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand }) {
+    if (isDirectCommand) return { ok: true };
+
+    const bf = this.config.bitrefill || {};
+    const buyGroupOnly = bf.buyGroupOnly !== false;
+
+    // 1. 仅限指定工作群内触发（开启 buyGroupOnly 时禁止私聊采购）
+    if (buyGroupOnly && !isGroup) {
+      return {
+        ok: false,
+        reply: [
+          "----采购入口限制------",
+          "#当前配置仅允许在指定工作群内 @机器人 触发采购",
+          SEP,
+          "请前往授权工作群内 @机器人 发送指令。",
+        ].join("\n"),
+      };
+    }
+
+    if (isGroup) {
+      // 采购专用群白名单优先，否则沿用全局群白名单（忽略空格与大小写差异）
+      const groupList =
+        Array.isArray(bf.buyAllowedGroups) && bf.buyAllowedGroups.length > 0
+          ? bf.buyAllowedGroups
+          : this.config.allowedGroups || [];
+      if (groupList.length > 0 && !groupListIncludes(groupList, chatId)) {
+        return { ok: false, reply: null };
+      }
+
+      // 2. 无论全局 requireAtInGroup 如何设置，高危采购指令在群内一律强制必须 @机器人
+      if (!mentioned) {
+        return { ok: false, reply: null };
+      }
+    }
+
+    // 3. 发信人白名单：仅限店主本人账号（未配置时默认拒绝并回显标识，防止群成员误扣款）
+    const admins = Array.isArray(bf.buyAdmins) ? bf.buyAdmins : [];
+    const sName = String(senderName || "").trim();
+    const sId = String(senderId || "").trim();
+
+    if (admins.length === 0) {
+      const hintVal = sName || sId || "你的微信昵称";
+      return {
+        ok: false,
+        reply: [
+          "----采购权限未绑定------",
+          "#为防止群成员误扣款，必须先配置店主本人白名单",
+          SEP,
+          `当前发信人: ${sName || "(空)"}`,
+          sId && sId !== sName ? `发信人ID: ${sId}` : null,
+          "请在 .env 中添加并重启机器人:",
+          `BITREFILL_BUY_ADMINS=${hintVal}`,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      };
+    }
+
+    const adminSet = new Set(admins.map((x) => x.trim().toLowerCase()).filter(Boolean));
+    const matched =
+      (sName && adminSet.has(sName.toLowerCase())) || (sId && adminSet.has(sId.toLowerCase()));
+    if (!matched) {
+      return {
+        ok: false,
+        reply: [
+          "----无采购权限------",
+          "#该指令仅限店主本人账号触发",
+          SEP,
+          `当前发信人: ${sName || sId || "未知"}`,
+        ].join("\n"),
+      };
+    }
+
+    return { ok: true };
+  }
+
+  _estimateUsdAndCny({ payPrice, payCurrency, faceValue, faceCurrency }) {
+    const latest = this.monitorStore.getSafe();
+    const rates = latest?.rates || {};
+    const cnyRate = this.monitorStore.getCnyRate();
+    const pNum = Number(payPrice);
+    const pCur = String(payCurrency || "").toUpperCase();
+
+    let estUsd = null;
+    if (Number.isFinite(pNum) && pNum > 0) {
+      if (pCur === "USD" || pCur === "USDC" || pCur === "USDT") {
+        estUsd = pNum;
+      } else if (rates[pCur] && Number(rates[pCur]) > 0) {
+        estUsd = pNum / Number(rates[pCur]);
+      }
+    }
+
+    // 若实付币种为 BTC 等非监控法币，则退回按商品面值法币估算折合美元（用于限额兜底校验）
+    if (estUsd === null && Number(faceValue) > 0) {
+      const fCur = String(faceCurrency || "").toUpperCase();
+      if (fCur === "USD") {
+        estUsd = Number(faceValue);
+      } else if (rates[fCur] && Number(rates[fCur]) > 0) {
+        estUsd = Number(faceValue) / Number(rates[fCur]);
+      }
+    }
+
+    const estCny = estUsd !== null && cnyRate > 0 ? Number((estUsd * cnyRate).toFixed(2)) : null;
+    return { estUsd, estCny, cnyRate };
+  }
+
+  async handleBitrefillBalance({ actor }) {
+    if (!this.bitrefill || !this.bitrefill.isConfigured()) {
+      return "----Bitrefill 未配置------\n请在 .env 中配置 BITREFILL_API_KEY 后重启机器人。";
+    }
+    try {
+      const bal = await this.bitrefill.getBalance();
+      const { estCny } = this._estimateUsdAndCny({
+        payPrice: bal.balance,
+        payCurrency: bal.currency,
+      });
+      const lines = [
+        "----Bitrefill 账户余额------",
+        `#${formatPayAmount(bal.balance, bal.currency)}${estCny !== null ? ` (约 ¥${money(estCny)})` : ""}`,
+        SEP,
+        `接口模式: ${this.bitrefill.getAuthMode() === "business_basic" ? "Business API" : "Personal API"}`,
+        `单笔限额: 最多 ${this.config.bitrefill?.maxQty || 5} 张 / $${this.config.bitrefill?.maxAmountUsd || 200}`,
+        `独立代理: ${this.config.bitrefill?.proxy ? "已启用" : "直连"}`,
+        SEP,
+        `操作人: ${actor}`,
+      ];
+      return lines.join("\n");
+    } catch (err) {
+      return `----余额查询失败------\n${err.message}`;
+    }
+  }
+
+  async handleBitrefillPrepare({ tokens, actor, chatId }) {
+    if (!this.bitrefill || !this.bitrefill.isConfigured()) {
+      return "----Bitrefill 未配置------\n请在 .env 中配置 BITREFILL_API_KEY 后重启机器人。";
+    }
+
+    if (!tokens.length) {
+      return [
+        "----采购格式说明------",
+        "#默认 Apple 系列 · 默认直发(不入库)",
+        SEP,
+        "格式: 采购 [品牌] <国家> <面值> [数量] [入库]",
+        "示例: 采购 AT 10",
+        "示例: 买 GB 20 2张",
+        "示例: 采购 ps US 50",
+        "示例: 采购 AT 10 入库 (买完顺便入库存)",
+        "演练: 采购 测试 10 (免费测试卡,不扣余额)",
+        SEP,
+        `操作人: ${actor}`,
+      ].join("\n");
+    }
+
+    // 检测是否包含可选标志「入库」（默认直发不入库）
+    let autoStockIn = false;
+    const cleanedTokens = [];
+    for (const tk of tokens) {
+      if (["入库", "自动入库", "进库", "进库存", "存库"].includes(tk.toLowerCase())) {
+        autoStockIn = true;
+      } else {
+        cleanedTokens.push(tk);
+      }
+    }
+
+    // 检测是否为免费测试卡模式
+    let isTest = false;
+    let brand = this.defaultBrand;
+    let country = null;
+    let rest = cleanedTokens;
+
+    if (rest.length > 0 && ["测试", "测试卡", "test", "demo"].includes(rest[0].toLowerCase())) {
+      isTest = true;
+      brand = "test";
+      country = "TEST";
+      rest = rest.slice(1);
+    } else {
+      const ext = extractOptionalBrand(rest, this.defaultBrand);
+      brand = ext.brand;
+      rest = ext.rest;
+      if (rest.length < 2) {
+        return "----采购格式错误------\n请至少提供国家缩写与面值，示例: 采购 AT 10 或 采购 测试 10";
+      }
+      country = resolveCountry(rest[0]);
+      if (!country) {
+        return `----采购失败------\n无法识别国家「${rest[0]}」(示例: AT / IE / GB / DE / NL / JP)`;
+      }
+      rest = rest.slice(1);
+    }
+
+    const faceValue = rest.length > 0 ? parseFaceValueToken(rest[0]) : isTest ? 10 : null;
+    if (!faceValue) {
+      return `----采购失败------\n无法识别面值「${rest[0] || ""}」(示例: 10 / 20 / 50 / 100)`;
+    }
+
+    let quantity = 1;
+    const noteParts = [];
+    for (const tk of rest.slice(1)) {
+      if (quantity === 1 && noteParts.length === 0) {
+        const q = parseQtyToken(tk);
+        if (q) {
+          quantity = q;
+          continue;
+        }
+      }
+      noteParts.push(tk.replace(/^(?:备注|单号)[:=：]?/u, ""));
+    }
+    const note = noteParts.join(" ").trim();
+
+    const maxQty = this.config.bitrefill?.maxQty || 5;
+    if (quantity > maxQty) {
+      return `----超过单笔张数上限------\n单次最多采购 ${maxQty} 张（当前请求 ${quantity} 张），如需调高请改 BITREFILL_MAX_QTY。`;
+    }
+
+    try {
+      const product = await this.bitrefill.resolveProduct({ brand, country, isTest });
+      if (!product.inStock) {
+        return `----Bitrefill 当前缺货------\n${product.name} 目前无库存，请稍后再试。`;
+      }
+
+      const denom = this.bitrefill.matchDenomination(product, faceValue);
+
+      // 预下单（auto_pay: false），绝不扣款，锁定实时报价与库存
+      const invoice = await this.bitrefill.createInvoice({
+        productId: product.id,
+        packageId: denom.packageId,
+        value: denom.packageId ? null : denom.value,
+        quantity,
+      });
+
+      const payPrice = Number(invoice?.payment?.price ?? 0);
+      const payCurrency = String(invoice?.payment?.currency || "USD").toUpperCase();
+      const { estUsd, estCny } = this._estimateUsdAndCny({
+        payPrice,
+        payCurrency,
+        faceValue: faceValue * quantity,
+        faceCurrency: product.currency,
+      });
+
+      // 单笔金额风控上限（测试卡豁免）
+      const maxAmountUsd = this.config.bitrefill?.maxAmountUsd || 200;
+      if (!isTest && estUsd !== null && estUsd > maxAmountUsd) {
+        return [
+          "----超过单笔金额上限------",
+          `#${product.name} ${formatFaceValue(faceValue)} ${product.currency} × ${quantity}张`,
+          SEP,
+          `预估实付: ${formatPayAmount(payPrice, payCurrency)} (约 $${money(estUsd)})`,
+          `当前上限: $${money(maxAmountUsd)} (已拦截，未扣款)`,
+          "如需放宽请修改 .env 中的 BITREFILL_MAX_AMOUNT_USD。",
+        ].join("\n");
+      }
+
+      // 附带查一下账户余额（失败不阻断预下单）
+      let balanceInfo = null;
+      try {
+        balanceInfo = await this.bitrefill.getBalance();
+      } catch {
+        balanceInfo = null;
+      }
+
+      const balanceLow =
+        !isTest &&
+        balanceInfo &&
+        balanceInfo.currency === payCurrency &&
+        Number.isFinite(payPrice) &&
+        balanceInfo.balance < payPrice;
+
+      const ttlSec = this.config.bitrefill?.confirmTtlSec || 180;
+      const orderIds = Array.isArray(invoice.orders) ? invoice.orders.map((o) => o.id) : [];
+
+      const record = this.db.createBitrefillOrder({
+        invoiceId: invoice.id,
+        isTest,
+        brand,
+        country: product.country,
+        productId: product.id,
+        productName: product.name,
+        faceValue,
+        currency: product.currency,
+        quantity,
+        payPrice,
+        payCurrency,
+        payPriceCny: estCny,
+        autoStockIn: isTest ? false : autoStockIn,
+        orderIds,
+        note,
+        actor,
+        chatId,
+        ttlSec,
+      });
+
+      const ttlMin = Math.max(1, Math.round(ttlSec / 60));
+      const lines = [
+        isTest ? "----Bitrefill 测试预下单------" : "----Bitrefill 采购确认单------",
+        `#${product.name} ${formatFaceValue(faceValue)} ${product.currency} × ${quantity}张`,
+        SEP,
+        `实付金额: ${isTest ? "0 (免费测试卡)" : `${formatPayAmount(payPrice, payCurrency)}${estCny !== null ? ` (约 ¥${money(estCny)})` : ""}`}`,
+        balanceInfo
+          ? `当前余额: ${formatPayAmount(balanceInfo.balance, balanceInfo.currency)}${balanceLow ? " ⚠️余额不足" : ""}`
+          : "当前余额: (获取失败)",
+        `交付模式: ${record.auto_stock_in ? "买后自动入库" : "默认直发(不入库)"}`,
+        note ? `采购备注: ${note}` : null,
+        `账单ID: ${invoice.id}`,
+        SEP,
+        balanceLow
+          ? "⚠️ 余额不足，请先到 Bitrefill 充值后再重新发起采购。"
+          : `请在 ${ttlMin} 分钟内 @机器人 回复「确认 ${record.confirm_code}」立即扣款出卡`,
+        `如需放弃请回复「取消 ${record.confirm_code}」(当前尚未扣款)`,
+        `操作人: ${actor}`,
+      ].filter(Boolean);
+
+      return lines.join("\n");
+    } catch (err) {
+      return `----Bitrefill 预下单失败------\n${err.message}`;
+    }
+  }
+
+  _formatBitrefillCardsReply(record, cards, { stockOrderNo = "", header = "----Bitrefill 采购成功------" } = {}) {
+    const delivered = cards.filter((c) => c.status === "delivered");
+    const failed = cards.filter((c) => c.status !== "delivered");
+
+    const lines = [
+      header,
+      `#${record.is_test ? "[测试] " : ""}${record.product_name || record.product_id} ${formatFaceValue(record.face_value)} ${record.currency} × ${record.quantity}张`,
+      SEP,
+    ];
+
+    if (delivered.length > 0) {
+      delivered.forEach((c, idx) => {
+        const prefix = delivered.length > 1 ? `${idx + 1}. ` : "";
+        if (c.code) lines.push(`${prefix}卡密: ${c.code}`);
+        if (c.pin) lines.push(`${prefix}PIN: ${c.pin}`);
+        if (c.link) lines.push(`${prefix}链接: ${c.link}`);
+        if (!c.code && !c.link) lines.push(`${prefix}状态: 已发货(订单 ${c.orderId})`);
+      });
+    }
+
+    if (failed.length > 0) {
+      lines.push(SEP);
+      for (const f of failed) {
+        const reason = f.error ? ` (${f.error})` : "";
+        lines.push(`异常子单 ${f.orderId}: ${f.status}${reason}`);
+      }
+    }
+
+    lines.push(
+      SEP,
+      `实付金额: ${record.is_test ? "0 (免费测试卡)" : `${formatPayAmount(record.pay_price, record.pay_currency)}${record.pay_price_cny !== null && record.pay_price_cny !== undefined ? ` (约 ¥${money(record.pay_price_cny)})` : ""}`}`,
+      `交付模式: ${record.auto_stock_in ? (stockOrderNo ? `已自动入库 (${stockOrderNo})` : "自动入库") : "直发(未入库,已记采购台账)"}`,
+      `账单ID: ${record.invoice_id}`,
+      `操作人: ${record.actor || "-"}`
+    );
+
+    return lines.join("\n");
+  }
+
+  async handleBitrefillConfirm({ tokens, actor, chatId }) {
+    if (!this.bitrefill || !this.bitrefill.isConfigured()) {
+      return "----Bitrefill 未配置------\n请在 .env 中配置 BITREFILL_API_KEY 后重启机器人。";
+    }
+    const idToken = String(tokens[0] || "").trim();
+    if (!idToken) {
+      return "----确认格式错误------\n请附带 4 位确认码，示例: 确认 4821";
+    }
+
+    // 原子抢占支付锁，杜绝并发/重复点击导致双扣款
+    const claim = this.db.claimBitrefillOrderForPay(idToken);
+    if (!claim.ok) {
+      if (claim.reason === "not_found") {
+        return `----未找到待确认单------\n确认码/账单号「${idToken}」不存在。`;
+      }
+      if (claim.reason === "expired") {
+        return `----确认码已过期------\n确认码「${idToken}」已超过有效期，未扣款。如需购买请重新发「采购」指令。`;
+      }
+      const st = BITREFILL_STATUS_ZH[claim.order?.status] || claim.order?.status || "已处理";
+      return `----不可重复确认------\n该笔采购单当前状态为「${st}」(账单 ${claim.order?.invoice_id || idToken})。\n如需查看卡密请发: 查买 ${claim.order?.confirm_code || idToken}`;
+    }
+
+    const orderRec = claim.order;
+
+    try {
+      await this.bitrefill.payInvoice(orderRec.invoice_id);
+    } catch (err) {
+      this.db.updateBitrefillOrderResult(orderRec.invoice_id, {
+        status: "failed",
+        errorMsg: err.message,
+      });
+      return [
+        "----Bitrefill 扣款失败------",
+        `#${orderRec.product_name || orderRec.product_id} ${formatFaceValue(orderRec.face_value)} ${orderRec.currency} × ${orderRec.quantity}张`,
+        SEP,
+        `失败原因: ${err.message}`,
+        `账单ID: ${orderRec.invoice_id}`,
+        `操作人: ${actor}`,
+      ].join("\n");
+    }
+
+    return this._syncAndFinalizeBitrefillOrder(orderRec, { actor, chatId });
+  }
+
+  async _syncAndFinalizeBitrefillOrder(orderRec, { actor, chatId }) {
+    try {
+      const { invoice, cards } = await this.bitrefill.waitAndFetchOrders(orderRec.invoice_id, {
+        maxAttempts: this.config.bitrefill?.pollAttempts || 15,
+        intervalMs: this.config.bitrefill?.pollIntervalMs || 1800,
+      });
+
+      const invStatus = String(invoice?.status || "").toLowerCase();
+      const delivered = cards.filter((c) => c.status === "delivered");
+      const failed = cards.filter((c) => c.status === "failed" || c.status === "refunded");
+      const orderIds = cards.map((c) => c.orderId).filter(Boolean);
+
+      // 仍在处理中（极端延迟场景）：保留 paying 状态，提示用 查买 补拉，不丢单
+      if (
+        !["complete", "denied", "payment_error", "blocked"].includes(invStatus) &&
+        delivered.length + failed.length < cards.length
+      ) {
+        this.db.updateBitrefillOrderResult(orderRec.invoice_id, {
+          status: "paying",
+          orderIds,
+          cards,
+          errorMsg: `Bitrefill 仍在发货中 (${invStatus || "pending"})`,
+          completedAt: null,
+        });
+        return [
+          "----Bitrefill 发货处理中------",
+          `#${orderRec.product_name || orderRec.product_id} × ${orderRec.quantity}张`,
+          SEP,
+          "已完成扣款，Bitrefill 正在生成卡密。",
+          `请 10 秒后 @机器人 发送「查买 ${orderRec.confirm_code}」自动拉取卡密。`,
+          `账单ID: ${orderRec.invoice_id}`,
+        ].join("\n");
+      }
+
+      let finalStatus = "failed";
+      if (delivered.length > 0 && delivered.length === orderRec.quantity) {
+        finalStatus = "complete";
+      } else if (delivered.length > 0) {
+        finalStatus = "partial";
+      }
+
+      // 如显式指定「入库」，把成功拿到 code 的非测试卡自动录入库存（幂等防重）
+      let stockOrderNo = orderRec.stock_order_no || "";
+      if (orderRec.auto_stock_in && !orderRec.is_test && !stockOrderNo && delivered.length > 0) {
+        const plainCodes = delivered.map((c) => c.code || c.link).filter(Boolean);
+        if (plainCodes.length > 0) {
+          const perCostCny =
+            orderRec.pay_price_cny !== null && orderRec.pay_price_cny !== undefined
+              ? Number((Number(orderRec.pay_price_cny) / Math.max(1, orderRec.quantity)).toFixed(2))
+              : null;
+          const addRes = this.db.addCards({
+            brand: orderRec.brand,
+            country: orderRec.country,
+            faceValue: orderRec.face_value,
+            currency: orderRec.currency,
+            codes: plainCodes,
+            costCny: perCostCny,
+            source: "Bitrefill-API",
+            note: `BF:${orderRec.invoice_id.slice(0, 8)}${orderRec.note ? ` ${orderRec.note}` : ""}`,
+            actor: actor || orderRec.actor,
+            chatId: chatId || orderRec.chat_id,
+          });
+          stockOrderNo = addRes.orderNo || "";
+        }
+      }
+
+      const errSummary =
+        finalStatus === "complete"
+          ? ""
+          : failed.map((f) => `${f.status}${f.error ? `:${f.error}` : ""}`).join("; ") || invStatus;
+
+      const updated = this.db.updateBitrefillOrderResult(orderRec.invoice_id, {
+        status: finalStatus,
+        orderIds,
+        cards,
+        stockOrderNo,
+        errorMsg: errSummary,
+      });
+
+      const header =
+        finalStatus === "complete"
+          ? orderRec.is_test
+            ? "----Bitrefill 测试出卡成功------"
+            : "----Bitrefill 采购成功------"
+          : finalStatus === "partial"
+            ? "----Bitrefill 部分出卡------"
+            : "----Bitrefill 发货失败------";
+
+      return this._formatBitrefillCardsReply(updated || orderRec, cards, { stockOrderNo, header });
+    } catch (err) {
+      this.db.updateBitrefillOrderResult(orderRec.invoice_id, {
+        status: "paying",
+        errorMsg: `已扣款但取卡网络异常: ${err.message}`,
+        completedAt: null,
+      });
+      return [
+        "----已扣款·取卡网络超时------",
+        `#${orderRec.product_name || orderRec.product_id}`,
+        SEP,
+        `异常信息: ${err.message}`,
+        `请勿重复下单！请稍后发送「查买 ${orderRec.confirm_code}」重新拉取卡密。`,
+        `账单ID: ${orderRec.invoice_id}`,
+      ].join("\n");
+    }
+  }
+
+  handleBitrefillCancel({ tokens, actor, chatId }) {
+    const idToken = String(tokens[0] || "").trim();
+    if (!idToken) {
+      return "----取消格式错误------\n请附带 4 位确认码，示例: 取消 4821";
+    }
+    const res = this.db.cancelBitrefillOrder(idToken, { actor, chatId });
+    if (!res.ok) {
+      if (res.reason === "not_found") {
+        return `----未找到预下单------\n确认码「${idToken}」不存在。`;
+      }
+      return `----无法取消------\n该笔采购单当前状态为「${BITREFILL_STATUS_ZH[res.order?.status] || res.order?.status}」。`;
+    }
+    return [
+      "----已取消采购预下单------",
+      `#${res.order.product_name || res.order.product_id} ${formatFaceValue(res.order.face_value)} ${res.order.currency} × ${res.order.quantity}张`,
+      SEP,
+      `确认码: ${res.order.confirm_code} (未扣款)`,
+      `操作人: ${actor}`,
+    ].join("\n");
+  }
+
+  async handleBitrefillQuery({ tokens, actor }) {
+    if (!tokens.length) {
+      const list = this.db.listBitrefillOrders({ limit: 8 });
+      const lines = ["----最近 Bitrefill 采购记录------", `#最近 ${list.length} 笔`, SEP];
+      if (!list.length) {
+        lines.push("暂无 Bitrefill 采购记录");
+      } else {
+        for (const r of list) {
+          const st = BITREFILL_STATUS_ZH[r.status] || r.status;
+          const testTag = r.is_test ? "[测]" : "";
+          const payStr = r.is_test ? "免费" : formatPayAmount(r.pay_price, r.pay_currency);
+          lines.push(
+            `码${r.confirm_code} | ${st} | ${testTag}${r.country} ${formatFaceValue(r.face_value)}${r.currency}×${r.quantity} | ${payStr}`
+          );
+        }
+      }
+      lines.push(SEP, "查详情/补取卡密: 查买 <4位确认码或账单ID>", `操作人: ${actor}`);
+      return lines.join("\n");
+    }
+
+    const rec = this.db.getBitrefillOrder(tokens[0]);
+    if (!rec) {
+      return `----未找到采购记录------\n未匹配到「${tokens[0]}」。`;
+    }
+
+    // 若记录仍停留在 paying，自动向 Bitrefill 补拉最新发货结果和卡密
+    if (rec.status === "paying" && this.bitrefill && this.bitrefill.isConfigured()) {
+      return this._syncAndFinalizeBitrefillOrder(rec, { actor, chatId: rec.chat_id });
+    }
+
+    let cards = [];
+    try {
+      cards = JSON.parse(rec.cards_json || "[]");
+    } catch {
+      cards = [];
+    }
+
+    if (cards.length > 0) {
+      return this._formatBitrefillCardsReply(rec, cards, {
+        stockOrderNo: rec.stock_order_no,
+        header: `----Bitrefill 采购详情 (${BITREFILL_STATUS_ZH[rec.status] || rec.status})------`,
+      });
+    }
+
+    const lines = [
+      "----Bitrefill 采购详情------",
+      `#${rec.is_test ? "[测试] " : ""}${rec.product_name || rec.product_id} ${formatFaceValue(rec.face_value)} ${rec.currency} × ${rec.quantity}张`,
+      SEP,
+      `状态: ${BITREFILL_STATUS_ZH[rec.status] || rec.status}`,
+      `确认码: ${rec.confirm_code}`,
+      `实付: ${rec.is_test ? "0 (免费测试卡)" : formatPayAmount(rec.pay_price, rec.pay_currency)}`,
+      `账单ID: ${rec.invoice_id}`,
+      `创建时间: ${formatTimeCN(rec.created_at)}`,
+      rec.error_msg ? `备注/异常: ${rec.error_msg}` : null,
+      SEP,
+      `操作人: ${rec.actor || actor}`,
+    ].filter(Boolean);
+    return lines.join("\n");
   }
 }

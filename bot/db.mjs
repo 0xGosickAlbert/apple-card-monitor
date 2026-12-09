@@ -120,6 +120,41 @@ const ACTION_LABEL = {
   void: "作废",
 };
 
+const BITREFILL_CSV_HEADERS = [
+  "采购时间(北京时间)",
+  "日期",
+  "国家",
+  "系列",
+  "商品名",
+  "面值",
+  "面值币种",
+  "兑换码",
+  "PIN",
+  "兑换链接",
+  "单卡成本",
+  "成本币种",
+  "单卡折合人民币(¥)",
+  "状态",
+  "交付模式",
+  "测试卡",
+  "确认码",
+  "Bitrefill账单ID",
+  "子订单ID",
+  "操作人",
+  "来源群",
+  "备注/异常",
+];
+
+const BITREFILL_STATUS_LABEL = {
+  pending_confirm: "待确认",
+  paying: "支付处理中",
+  complete: "已完成",
+  partial: "部分成功",
+  failed: "失败",
+  expired: "已过期",
+  cancelled: "已取消",
+};
+
 export class InventoryDB {
   constructor(dbPath) {
     this.dbPath = dbPath;
@@ -251,6 +286,55 @@ export class InventoryDB {
 
       CREATE INDEX IF NOT EXISTS idx_events_order
         ON stock_events (order_no);
+
+      CREATE TABLE IF NOT EXISTS bitrefill_orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        confirm_code TEXT NOT NULL,
+        invoice_id TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'pending_confirm',
+        is_test INTEGER NOT NULL DEFAULT 0,
+        brand TEXT NOT NULL,
+        country TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        product_name TEXT NOT NULL DEFAULT '',
+        face_value REAL NOT NULL,
+        currency TEXT NOT NULL,
+        quantity INTEGER NOT NULL DEFAULT 1,
+        pay_price REAL,
+        pay_currency TEXT NOT NULL DEFAULT '',
+        pay_price_cny REAL,
+        auto_stock_in INTEGER NOT NULL DEFAULT 0,
+        stock_order_no TEXT NOT NULL DEFAULT '',
+        order_ids_json TEXT NOT NULL DEFAULT '[]',
+        cards_json TEXT NOT NULL DEFAULT '[]',
+        error_msg TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        actor TEXT NOT NULL DEFAULT '',
+        chat_id TEXT NOT NULL DEFAULT '',
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        paid_at TEXT,
+        completed_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_bf_orders_confirm
+        ON bitrefill_orders (confirm_code, status);
+
+      CREATE INDEX IF NOT EXISTS idx_bf_orders_created
+        ON bitrefill_orders (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS todos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        content TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        actor TEXT NOT NULL DEFAULT '',
+        chat_id TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        done_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_todos_status
+        ON todos (status, id ASC);
     `);
 
     // 兼容存量旧表：若旧库 cards 缺少 order_no 字段，无痛自动迁移
@@ -363,8 +447,9 @@ export class InventoryDB {
         fs.writeFileSync(path.join(this.logsDir, "daily", `${dateKey}.csv`), content, "utf8");
       }
 
-      // 3. 重建 stats_summary.csv
+      // 3. 重建 stats_summary.csv 与 bitrefill_purchases.csv
       this._rewriteStatsSummaryCsv();
+      this._rewriteBitrefillCsv();
     } catch (err) {
       console.warn("⚠️ 重建本地明文 CSV 台账失败:", err.message);
     }
@@ -1428,5 +1513,490 @@ export class InventoryDB {
       summary: `更新定价规则 ${key}: margin=${nextMargin ?? "默认"}, baseSite=${nextSite || "auto"}`,
     });
     return this.getPricingRule(brand, country);
+  }
+
+  // ==================== Bitrefill 采购审计与幂等锁 ====================
+
+  _rewriteBitrefillCsv() {
+    if (!this.logsDir) return;
+    try {
+      const rows = this.db
+        .prepare(`SELECT * FROM bitrefill_orders ORDER BY id ASC`)
+        .all();
+      let content = "\uFEFF" + csvLine(BITREFILL_CSV_HEADERS);
+      for (const r of rows) {
+        const sh = getShanghaiTimeParts(r.completed_at || r.paid_at || r.created_at);
+        const qty = Math.max(1, Number(r.quantity || 1));
+        const unitPay =
+          r.pay_price !== null && r.pay_price !== undefined
+            ? Number((Number(r.pay_price) / qty).toFixed(r.pay_currency === "BTC" ? 8 : 4))
+            : "";
+        const unitCny =
+          r.pay_price_cny !== null && r.pay_price_cny !== undefined
+            ? Number((Number(r.pay_price_cny) / qty).toFixed(2))
+            : "";
+        let cards = [];
+        try {
+          const parsed = JSON.parse(r.cards_json || "[]");
+          if (Array.isArray(parsed)) cards = parsed;
+        } catch {
+          cards = [];
+        }
+
+        const deliveryLabel = r.auto_stock_in ? "采购并入库" : "默认直发";
+        const statusLabel = BITREFILL_STATUS_LABEL[r.status] || r.status;
+
+        if (cards.length > 0) {
+          for (const c of cards) {
+            content += csvLine([
+              sh.dateTime,
+              sh.date,
+              r.country,
+              r.brand,
+              r.product_name || r.product_id,
+              Number(r.face_value),
+              r.currency,
+              c.code || "",
+              c.pin || "",
+              c.link || "",
+              r.is_test ? 0 : unitPay,
+              r.is_test ? "FREE" : r.pay_currency || "",
+              r.is_test ? 0 : unitCny,
+              c.status === "delivered" ? "已出卡" : `${statusLabel}(${c.status || "异常"})`,
+              deliveryLabel,
+              r.is_test ? "是" : "否",
+              r.confirm_code,
+              r.invoice_id,
+              c.orderId || "",
+              r.actor || "",
+              r.chat_id || "",
+              c.error || r.error_msg || r.note || "",
+            ]);
+          }
+        } else {
+          content += csvLine([
+            sh.dateTime,
+            sh.date,
+            r.country,
+            r.brand,
+            r.product_name || r.product_id,
+            Number(r.face_value),
+            r.currency,
+            "",
+            "",
+            "",
+            r.is_test ? 0 : r.pay_price ?? "",
+            r.is_test ? "FREE" : r.pay_currency || "",
+            r.is_test ? 0 : r.pay_price_cny ?? "",
+            statusLabel,
+            deliveryLabel,
+            r.is_test ? "是" : "否",
+            r.confirm_code,
+            r.invoice_id,
+            "",
+            r.actor || "",
+            r.chat_id || "",
+            r.error_msg || r.note || "",
+          ]);
+        }
+      }
+      fs.writeFileSync(path.join(this.logsDir, "bitrefill_purchases.csv"), content, "utf8");
+    } catch (err) {
+      console.warn("⚠️ 写入 bitrefill_purchases.csv 失败:", err.message);
+    }
+  }
+
+  generateConfirmCode() {
+    const activeStmt = this.db.prepare(
+      `SELECT 1 FROM bitrefill_orders WHERE confirm_code = ? AND status IN ('pending_confirm', 'paying')`
+    );
+    for (let i = 0; i < 40; i++) {
+      const code = String(crypto.randomInt(1000, 10000));
+      if (!activeStmt.get(code)) return code;
+    }
+    return String(crypto.randomInt(100000, 1000000));
+  }
+
+  createBitrefillOrder({
+    invoiceId,
+    confirmCode = null,
+    isTest = false,
+    brand,
+    country,
+    productId,
+    productName = "",
+    faceValue,
+    currency,
+    quantity = 1,
+    payPrice = null,
+    payCurrency = "",
+    payPriceCny = null,
+    autoStockIn = false,
+    orderIds = [],
+    note = "",
+    actor = "",
+    chatId = "",
+    ttlSec = 180,
+  }) {
+    const now = Date.now();
+    const ts = new Date(now).toISOString();
+    const expiresAt = new Date(now + Math.max(30, Number(ttlSec) || 180) * 1000).toISOString();
+    const code = confirmCode || this.generateConfirmCode();
+
+    this.db
+      .prepare(
+        `INSERT INTO bitrefill_orders (
+          confirm_code, invoice_id, status, is_test, brand, country,
+          product_id, product_name, face_value, currency, quantity,
+          pay_price, pay_currency, pay_price_cny, auto_stock_in,
+          order_ids_json, cards_json, note, actor, chat_id, expires_at, created_at
+        ) VALUES (?, ?, 'pending_confirm', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`
+      )
+      .run(
+        code,
+        String(invoiceId),
+        isTest ? 1 : 0,
+        brand,
+        country,
+        productId,
+        productName,
+        Number(faceValue),
+        currency,
+        Number(quantity) || 1,
+        payPrice !== null && payPrice !== undefined ? Number(payPrice) : null,
+        String(payCurrency || ""),
+        payPriceCny !== null && payPriceCny !== undefined ? Number(payPriceCny) : null,
+        autoStockIn ? 1 : 0,
+        JSON.stringify(orderIds || []),
+        String(note || ""),
+        String(actor || ""),
+        String(chatId || ""),
+        expiresAt,
+        ts
+      );
+
+    this.logOp({
+      action: "bf_precreate",
+      actor,
+      chatId,
+      summary: `Bitrefill 预下单 ${isTest ? "[测试] " : ""}${country} ${faceValue}${currency}×${quantity} (码:${code})`,
+      detail: JSON.stringify({ invoiceId, payPrice, payCurrency }),
+    });
+    this._rewriteBitrefillCsv();
+    return this.getBitrefillOrder(invoiceId);
+  }
+
+  getBitrefillOrder(identifier) {
+    const key = String(identifier || "").trim();
+    if (!key) return null;
+
+    // 1. 精确匹配 invoice_id
+    let row = this.db
+      .prepare(`SELECT * FROM bitrefill_orders WHERE invoice_id = ?`)
+      .get(key);
+    if (row) return row;
+
+    // 2. 精确匹配 4~6 位确认码（优先待确认状态，再按最新 id）
+    if (/^\d{4,6}$/.test(key)) {
+      row = this.db
+        .prepare(
+          `SELECT * FROM bitrefill_orders
+           WHERE confirm_code = ?
+           ORDER BY CASE WHEN status = 'pending_confirm' THEN 0 ELSE 1 END, id DESC
+           LIMIT 1`
+        )
+        .get(key);
+      if (row) return row;
+    }
+
+    // 3. 前缀匹配 invoice_id（至少 6 字符）
+    if (key.length >= 6) {
+      row = this.db
+        .prepare(`SELECT * FROM bitrefill_orders WHERE invoice_id LIKE ? ORDER BY id DESC LIMIT 1`)
+        .get(`${key}%`);
+      if (row) return row;
+    }
+
+    return null;
+  }
+
+  /**
+   * 原子抢占支付锁：只有 pending_confirm 且未过期才能转为 paying，防并发/重试双扣
+   */
+  claimBitrefillOrderForPay(identifier, { nowMs = Date.now() } = {}) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.getBitrefillOrder(identifier);
+      if (!row) {
+        this.db.exec("ROLLBACK");
+        return { ok: false, reason: "not_found" };
+      }
+
+      if (row.status !== "pending_confirm") {
+        this.db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid_status", order: row };
+      }
+
+      const expMs = new Date(row.expires_at).getTime();
+      if (Number.isFinite(expMs) && nowMs > expMs) {
+        this.db
+          .prepare(`UPDATE bitrefill_orders SET status = 'expired' WHERE id = ? AND status = 'pending_confirm'`)
+          .run(row.id);
+        this.db.exec("COMMIT");
+        this._rewriteBitrefillCsv();
+        return { ok: false, reason: "expired", order: { ...row, status: "expired" } };
+      }
+
+      const paidAt = new Date(nowMs).toISOString();
+      const res = this.db
+        .prepare(
+          `UPDATE bitrefill_orders
+           SET status = 'paying', paid_at = ?
+           WHERE id = ? AND status = 'pending_confirm'`
+        )
+        .run(paidAt, row.id);
+
+      if (!res.changes) {
+        this.db.exec("ROLLBACK");
+        return { ok: false, reason: "already_claimed", order: row };
+      }
+
+      this.db.exec("COMMIT");
+      return { ok: true, order: { ...row, status: "paying", paid_at: paidAt } };
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  cancelBitrefillOrder(identifier, { actor = "", chatId = "" } = {}) {
+    const row = this.getBitrefillOrder(identifier);
+    if (!row) return { ok: false, reason: "not_found" };
+    if (row.status !== "pending_confirm") {
+      return { ok: false, reason: "invalid_status", order: row };
+    }
+    this.db
+      .prepare(`UPDATE bitrefill_orders SET status = 'cancelled' WHERE id = ? AND status = 'pending_confirm'`)
+      .run(row.id);
+    this.logOp({
+      action: "bf_cancel",
+      actor,
+      chatId,
+      summary: `取消 Bitrefill 预下单 ${row.country} ${row.face_value}${row.currency} (码:${row.confirm_code})`,
+    });
+    this._rewriteBitrefillCsv();
+    return { ok: true, order: { ...row, status: "cancelled" } };
+  }
+
+  updateBitrefillOrderResult(
+    invoiceId,
+    {
+      status,
+      orderIds = undefined,
+      cards = undefined,
+      stockOrderNo = undefined,
+      errorMsg = undefined,
+      completedAt = nowIso(),
+    }
+  ) {
+    const existing = this.getBitrefillOrder(invoiceId);
+    if (!existing) return null;
+
+    const nextOrderIds =
+      orderIds !== undefined ? JSON.stringify(orderIds) : existing.order_ids_json;
+    const nextCards = cards !== undefined ? JSON.stringify(cards) : existing.cards_json;
+    const nextStockNo =
+      stockOrderNo !== undefined ? String(stockOrderNo || "") : existing.stock_order_no;
+    const nextErr = errorMsg !== undefined ? String(errorMsg || "") : existing.error_msg;
+
+    this.db
+      .prepare(
+        `UPDATE bitrefill_orders
+         SET status = ?, order_ids_json = ?, cards_json = ?, stock_order_no = ?, error_msg = ?, completed_at = ?
+         WHERE invoice_id = ?`
+      )
+      .run(status, nextOrderIds, nextCards, nextStockNo, nextErr, completedAt, existing.invoice_id);
+
+    this.logOp({
+      action: `bf_${status}`,
+      actor: existing.actor,
+      chatId: existing.chat_id,
+      summary: `Bitrefill 采购${BITREFILL_STATUS_LABEL[status] || status}: ${existing.country} ${existing.face_value}${existing.currency}×${existing.quantity} (${existing.invoice_id.slice(0, 8)})`,
+      detail: nextErr || "",
+    });
+    this._rewriteBitrefillCsv();
+    return this.getBitrefillOrder(existing.invoice_id);
+  }
+
+  listBitrefillOrders({ limit = 20 } = {}) {
+    const lim = Math.min(100, Math.max(1, Number(limit) || 20));
+    return this.db
+      .prepare(`SELECT * FROM bitrefill_orders ORDER BY id DESC LIMIT ?`)
+      .all(lim);
+  }
+
+  /**
+   * 展开为逐张兑换码明细（供管理后台专用表格查看与一键复制，无需入库）
+   */
+  listBitrefillCodeRecords({ limit = 100 } = {}) {
+    const orders = this.listBitrefillOrders({ limit: Math.min(100, limit) });
+    const flat = [];
+    for (const r of orders) {
+      const qty = Math.max(1, Number(r.quantity || 1));
+      const unitPay =
+        r.pay_price !== null && r.pay_price !== undefined
+          ? Number((Number(r.pay_price) / qty).toFixed(r.pay_currency === "BTC" ? 8 : 4))
+          : null;
+      const unitCny =
+        r.pay_price_cny !== null && r.pay_price_cny !== undefined
+          ? Number((Number(r.pay_price_cny) / qty).toFixed(2))
+          : null;
+      const timeIso = r.completed_at || r.paid_at || r.created_at;
+      const sh = getShanghaiTimeParts(timeIso);
+
+      let cards = [];
+      try {
+        const parsed = JSON.parse(r.cards_json || "[]");
+        if (Array.isArray(parsed)) cards = parsed;
+      } catch {
+        cards = [];
+      }
+
+      if (cards.length > 0) {
+        for (const c of cards) {
+          flat.push({
+            time: sh.dateTime,
+            country: r.country,
+            brand: r.brand,
+            productName: r.product_name || r.product_id,
+            faceValue: Number(r.face_value),
+            currency: r.currency,
+            code: c.code || "",
+            pin: c.pin || "",
+            link: c.link || "",
+            unitPay: r.is_test ? 0 : unitPay,
+            payCurrency: r.is_test ? "FREE" : r.pay_currency || "",
+            unitCny: r.is_test ? 0 : unitCny,
+            status: c.status === "delivered" ? "delivered" : r.status,
+            statusLabel:
+              c.status === "delivered"
+                ? "已出卡"
+                : BITREFILL_STATUS_LABEL[r.status] || r.status,
+            isTest: Boolean(r.is_test),
+            confirmCode: r.confirm_code,
+            invoiceId: r.invoice_id,
+            orderId: c.orderId || "",
+            actor: r.actor || "",
+            chatId: r.chat_id || "",
+            note: c.error || r.error_msg || r.note || "",
+          });
+        }
+      } else {
+        flat.push({
+          time: sh.dateTime,
+          country: r.country,
+          brand: r.brand,
+          productName: r.product_name || r.product_id,
+          faceValue: Number(r.face_value),
+          currency: r.currency,
+          code: "",
+          pin: "",
+          link: "",
+          unitPay: r.is_test ? 0 : r.pay_price ?? null,
+          payCurrency: r.is_test ? "FREE" : r.pay_currency || "",
+          unitCny: r.is_test ? 0 : r.pay_price_cny ?? null,
+          status: r.status,
+          statusLabel: BITREFILL_STATUS_LABEL[r.status] || r.status,
+          isTest: Boolean(r.is_test),
+          confirmCode: r.confirm_code,
+          invoiceId: r.invoice_id,
+          orderId: "",
+          actor: r.actor || "",
+          chatId: r.chat_id || "",
+          note: r.error_msg || r.note || "",
+        });
+      }
+      if (flat.length >= limit) break;
+    }
+    return flat.slice(0, limit);
+  }
+
+  // ==================== 待办事项提醒管理 ====================
+
+  addTodo({ content, actor = "", chatId = "" }) {
+    const clean = String(content || "").trim();
+    if (!clean) throw new Error("待办内容不能为空");
+    const ts = nowIso();
+    const res = this.db
+      .prepare(
+        `INSERT INTO todos (content, status, actor, chat_id, created_at)
+         VALUES (?, 'open', ?, ?, ?)`
+      )
+      .run(clean, String(actor || ""), String(chatId || ""), ts);
+    const id = Number(res.lastInsertRowid);
+    this.logOp({
+      action: "todo_add",
+      actor,
+      chatId,
+      summary: `新增待办 #${id}: ${clean.slice(0, 60)}`,
+    });
+    return this.db.prepare(`SELECT * FROM todos WHERE id = ?`).get(id);
+  }
+
+  listTodos({ status = "open", limit = 30 } = {}) {
+    const lim = Math.min(100, Math.max(1, Number(limit) || 30));
+    if (status === "all") {
+      return this.db
+        .prepare(`SELECT * FROM todos ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, id ASC LIMIT ?`)
+        .all(lim);
+    }
+    return this.db
+      .prepare(`SELECT * FROM todos WHERE status = ? ORDER BY id ASC LIMIT ?`)
+      .all(status, lim);
+  }
+
+  completeTodo(identifier, { actor = "", chatId = "" } = {}) {
+    const raw = String(identifier || "").trim().replace(/^#/, "");
+    const id = Number(raw);
+    if (!Number.isInteger(id) || id <= 0) {
+      return { ok: false, reason: "invalid_id" };
+    }
+    const existing = this.db.prepare(`SELECT * FROM todos WHERE id = ?`).get(id);
+    if (!existing) return { ok: false, reason: "not_found" };
+    if (existing.status !== "open") {
+      return { ok: false, reason: "already_done", todo: existing };
+    }
+    const ts = nowIso();
+    this.db
+      .prepare(`UPDATE todos SET status = 'done', done_at = ? WHERE id = ?`)
+      .run(ts, id);
+    this.logOp({
+      action: "todo_done",
+      actor,
+      chatId,
+      summary: `完成待办 #${id}: ${existing.content.slice(0, 60)}`,
+    });
+    return { ok: true, todo: { ...existing, status: "done", done_at: ts } };
+  }
+
+  clearTodos({ actor = "", chatId = "" } = {}) {
+    const ts = nowIso();
+    const res = this.db
+      .prepare(`UPDATE todos SET status = 'done', done_at = ? WHERE status = 'open'`)
+      .run(ts);
+    const count = Number(res.changes || 0);
+    if (count > 0) {
+      this.logOp({
+        action: "todo_clear",
+        actor,
+        chatId,
+        summary: `清空未完成待办共 ${count} 条`,
+      });
+    }
+    return { ok: true, cleared: count };
   }
 }

@@ -39,7 +39,7 @@ async function runTests() {
 
   try {
     await test("1. 极简苹果单张入库（AT/IE/GB 免系列名、兼容+与连写、参考图格式、LK+12位唯一单号）", async () => {
-      const r1 = engine.handleMessage({
+      const r1 = await engine.handleMessage({
         text: "@小六机器人\u2005入库 AT 10 AT10-CODE-0001 成本80",
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -56,7 +56,7 @@ async function runTests() {
       orderNos.add(m1[1]);
 
       // 兼容 + 号分隔与国家面值连写
-      const r2 = engine.handleMessage({
+      const r2 = await engine.handleMessage({
         text: "@小六机器人 入库+IE+20+IE20-CODE-0001",
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -67,7 +67,7 @@ async function runTests() {
       assert.ok(m2 && !orderNos.has(m2[1]), "订单编号不可重复");
       orderNos.add(m2[1]);
 
-      const r3 = engine.handleMessage({
+      const r3 = await engine.handleMessage({
         text: "@小六机器人 入库 GB20 GB20-CODE-0001",
         chatId: "Card 库存管理",
         senderName: "柯总",
@@ -80,7 +80,7 @@ async function runTests() {
       orderNos.add(m3[1]);
 
       // 重复卡密自动拦截且不新增订单号
-      const rDup = engine.handleMessage({
+      const rDup = await engine.handleMessage({
         text: "@小六机器人 入库 AT 10 AT10-CODE-0001",
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -91,7 +91,7 @@ async function runTests() {
     });
 
     await test("2. 批量换行入库 + 全部库存查询（@机器人 查询）", async () => {
-      const rBatch = engine.handleMessage({
+      const rBatch = await engine.handleMessage({
         text: [
           "@小六机器人 入库 AT 10 成本78",
           "AT10-CODE-0002",
@@ -106,7 +106,7 @@ async function runTests() {
       assert.match(rBatch, /重复跳过: 1张/);
       assert.match(rBatch, /当前库存: 3张/);
 
-      const qAll = engine.handleMessage({
+      const qAll = await engine.handleMessage({
         text: "@小六机器人 查询",
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -124,7 +124,7 @@ async function runTests() {
     });
 
     await test("3. 出库 FIFO + 订单编号反查 + 凭 LK 单号退回 + 作废", async () => {
-      const ex = engine.handleMessage({
+      const ex = await engine.handleMessage({
         text: "@小六机器人 出库 AT 10 2 备注客户A",
         chatId: "Card 库存管理",
         senderName: "柯总",
@@ -143,7 +143,7 @@ async function runTests() {
       orderNos.add(exOrderNo);
 
       // 超量出库拦截
-      const exOver = engine.handleMessage({
+      const exOver = await engine.handleMessage({
         text: "@小六机器人 出库 AT 10 5",
         chatId: "Card 库存管理",
         senderName: "柯总",
@@ -153,7 +153,7 @@ async function runTests() {
       assert.match(exOver, /当前库存: 1张/);
 
       // 查单 LK...
-      const checkOrd = engine.handleMessage({
+      const checkOrd = await engine.handleMessage({
         text: `@小六机器人 查单 ${exOrderNo}`,
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -164,7 +164,7 @@ async function runTests() {
       assert.match(checkOrd, new RegExp(`订单编号: ${exOrderNo}`));
 
       // 凭 LK 单号退回
-      const ret = engine.handleMessage({
+      const ret = await engine.handleMessage({
         text: `@小六机器人 退回 ${exOrderNo}`,
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -177,7 +177,7 @@ async function runTests() {
       orderNos.add(mRet[1]);
 
       // 作废坏卡
-      const v = engine.handleMessage({
+      const v = await engine.handleMessage({
         text: "@小六机器人 作废 AT10-CODE-0003 已自用",
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -189,7 +189,7 @@ async function runTests() {
 
     await test("4. 群内必须 @机器人 才触发（防普通闲聊误触）", async () => {
       // 未 @ 机器人，即使发「查询」也必须忽略
-      const noAt = engine.handleMessage({
+      const noAt = await engine.handleMessage({
         text: "查询",
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -198,7 +198,7 @@ async function runTests() {
       assert.equal(noAt, null);
 
       // 非白名单群即使 @ 也不响应业务指令
-      const otherGroup = engine.handleMessage({
+      const otherGroup = await engine.handleMessage({
         text: "@小六机器人 查询",
         chatId: "闲聊群",
         senderName: "LM",
@@ -207,7 +207,7 @@ async function runTests() {
       assert.equal(otherGroup, null);
 
       // 私聊无需 @ 可直接执行
-      const dm = engine.handleMessage({
+      const dm = await engine.handleMessage({
         text: "查询 AT",
         chatId: "LM",
         senderName: "LM",
@@ -221,7 +221,7 @@ async function runTests() {
     });
 
     await test("5. 默认 Apple 联动监控站查价 + 统计指令（按时间/国家/面值）", async () => {
-      const qNl = engine.handleMessage({
+      const qNl = await engine.handleMessage({
         text: "@小六机器人 查价 NL 100",
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -232,7 +232,7 @@ async function runTests() {
       assert.match(qNl, /净利率 12\.93%/);
 
       // 免前缀极速查价
-      const qQuick = engine.handleMessage({
+      const qQuick = await engine.handleMessage({
         text: "@小六机器人 NL 100 1.2",
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -241,7 +241,7 @@ async function runTests() {
       assert.match(qQuick, /系数 1\.2/);
 
       // 统计（今日 / 本月 / 按国家）
-      const stToday = engine.handleMessage({
+      const stToday = await engine.handleMessage({
         text: "@小六机器人 统计 今日",
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -251,7 +251,7 @@ async function runTests() {
       assert.match(stToday, /AT 10 EUR: 入3 \/ 出2 \/ 余2/);
       assert.match(stToday, /GB 20 GBP: 入1 \/ 出0 \/ 余1/);
 
-      const stCountry = engine.handleMessage({
+      const stCountry = await engine.handleMessage({
         text: "@小六机器人 统计 今日 AT 10",
         chatId: "Card 库存管理",
         senderName: "LM",
@@ -393,9 +393,450 @@ async function runTests() {
         assert.match(batText, new RegExp(`127\\.0\\.0\\.1:${addr.port}`));
         const pyText = await fetch(`${base}/api/bridge/download/bridge.py`).then((r) => r.text());
         assert.match(pyText, /WinWeChatBridge/);
+
+        // 6) Bitrefill 采购 CSV 导出、采购列表与后台免 .env 热配置、待办 API 校验
+        const bfCsvResp = await fetch(`${base}/api/export/bitrefill`);
+        assert.equal(bfCsvResp.status, 200);
+        const bfCsvText = await bfCsvResp.text();
+        assert.match(bfCsvText, /采购时间\(北京时间\),日期,国家,系列,商品名,面值,面值币种,兑换码/);
+
+        const bfCfgSave = await fetch(`${base}/api/bitrefill/config`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            apiKey: "test_hot_reload_key_123456",
+            proxy: "http://mihomo:7890",
+            buyAdmins: "Guldan-Warlock",
+            buyAllowedGroups: "Card库存管理",
+            maxQty: 3,
+            maxAmountUsd: 150,
+            buyGroupOnly: true,
+          }),
+        }).then((r) => r.json());
+        assert.equal(bfCfgSave.ok, true);
+        assert.equal(bfCfgSave.config.configured, true);
+        assert.equal(bfCfgSave.config.proxy, "http://mihomo:7890");
+        assert.deepEqual(bfCfgSave.config.buyAdmins, ["Guldan-Warlock"]);
+
+        const bfOrdersResp = await fetch(`${base}/api/bitrefill/orders`).then((r) => r.json());
+        assert.equal(bfOrdersResp.ok, true);
+        assert.ok(Array.isArray(bfOrdersResp.records));
+
+        const todoAddApi = await fetch(`${base}/api/todos`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "add", content: "后台测试待办" }),
+        }).then((r) => r.json());
+        assert.equal(todoAddApi.ok, true);
+        assert.equal(todoAddApi.todos.length, 1);
+
+        const todoDoneApi = await fetch(`${base}/api/todos`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "complete", id: todoAddApi.todo.id }),
+        }).then((r) => r.json());
+        assert.equal(todoDoneApi.ok, true);
+        assert.equal(todoDoneApi.todos.length, 0);
       } finally {
         await runtime.stop();
       }
+    });
+
+    await test("10. Bitrefill 采购三重安全门禁（指定群 + 必@ + 仅限店主本人）", async () => {
+      let payCount = 0;
+      let invSeq = 0;
+      const mockBf = {
+        isConfigured: () => true,
+        getAuthMode: () => "personal_bearer",
+        getBalance: async () => ({ balance: 250, currency: "USD" }),
+        resolveProduct: async ({ country, isTest }) => ({
+          id: isTest ? "test-gift-card-code" : `apple-${country.toLowerCase()}`,
+          name: isTest ? "Test Gift Card Code" : `Apple ${country}`,
+          country: isTest ? "TEST" : country,
+          currency: isTest ? "USD" : "EUR",
+          inStock: true,
+          packages: [{ id: `pkg<&>10`, value: "10" }, { id: `pkg<&>20`, value: "20" }],
+          range: null,
+        }),
+        matchDenomination: (prod, fv) => ({
+          mode: "package",
+          packageId: `${prod.id}<&>${fv}`,
+          value: fv,
+        }),
+        createInvoice: async ({ quantity }) => {
+          invSeq++;
+          return {
+            id: `inv_mock_${invSeq}`,
+            status: "unpaid",
+            payment: { method: "balance", price: 11.2 * quantity, currency: "USD" },
+            orders: Array.from({ length: quantity }, (_, i) => ({
+              id: `ord_mock_${invSeq}_${i + 1}`,
+              status: "created",
+            })),
+          };
+        },
+        payInvoice: async () => {
+          payCount++;
+          return { status: "complete" };
+        },
+        waitAndFetchOrders: async (invoiceId) => ({
+          invoice: { id: invoiceId, status: "complete" },
+          cards: [
+            {
+              orderId: `ord_${invoiceId}_1`,
+              status: "delivered",
+              code: `BF-CODE-${invoiceId.toUpperCase()}`,
+              link: "",
+              pin: "",
+              instructions: "",
+              error: "",
+            },
+          ],
+        }),
+      };
+
+      // A. 未绑定店主白名单时，群内 @机器人 触发采购必须拒绝并回显发信人标识
+      const noAdminEngine = new CommandEngine({
+        db,
+        monitorStore,
+        bitrefillClient: mockBf,
+        config: {
+          ...config,
+          requireAtInGroup: false, // 即使全局不要求 @，采购指令仍必须 @
+          bitrefill: {
+            buyAdmins: [],
+            buyAllowedGroups: ["Card 库存管理"],
+            buyGroupOnly: true,
+            maxQty: 5,
+            maxAmountUsd: 200,
+            confirmTtlSec: 180,
+          },
+        },
+      });
+      const rNoAdmin = await noAdminEngine.handleMessage({
+        text: "@小六机器人 采购 AT 10",
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rNoAdmin, /----采购权限未绑定------/);
+      assert.match(rNoAdmin, /BITREFILL_BUY_ADMINS=店主本人/);
+
+      // B. 绑定店主白名单后，校验各项隔离规则
+      const buyEngine = new CommandEngine({
+        db,
+        monitorStore,
+        bitrefillClient: mockBf,
+        config: {
+          ...config,
+          requireAtInGroup: false,
+          bitrefill: {
+            buyAdmins: ["店主本人", "wxid_owner"],
+            buyAllowedGroups: ["Card 库存管理"],
+            buyGroupOnly: true,
+            maxQty: 3,
+            maxAmountUsd: 50,
+            confirmTtlSec: 180,
+          },
+        },
+      });
+
+      // 1) 群内未 @机器人 -> 静默忽略
+      const rNoAt = await buyEngine.handleMessage({
+        text: "采购 AT 10",
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.equal(rNoAt, null);
+
+      // 2) 非采购授权群 -> 静默忽略
+      const rWrongGroup = await buyEngine.handleMessage({
+        text: "@小六机器人 采购 AT 10",
+        chatId: "其他工作群",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.equal(rWrongGroup, null);
+
+      // 3) 私聊 -> 拦截（仅限指定工作群）
+      const rPrivate = await buyEngine.handleMessage({
+        text: "采购 AT 10",
+        chatId: "店主本人",
+        senderName: "店主本人",
+        isGroup: false,
+      });
+      assert.match(rPrivate, /----采购入口限制------/);
+
+      // 4) 同群其他成员 @机器人 -> 明确拒绝
+      const rOtherMember = await buyEngine.handleMessage({
+        text: "@小六机器人 采购 AT 10",
+        chatId: "Card 库存管理",
+        senderName: "客服小张",
+        isGroup: true,
+      });
+      assert.match(rOtherMember, /----无采购权限------/);
+
+      // 5) 店主本人在指定群 @机器人 查余额 -> 正常放行
+      const rBal = await buyEngine.handleMessage({
+        text: "@小六机器人 余额",
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rBal, /----Bitrefill 账户余额------/);
+      assert.match(rBal, /250\.00 USD/);
+
+      // 6) 超单笔张数上限 -> 拦截
+      const rOverQty = await buyEngine.handleMessage({
+        text: "@小六机器人 采购 AT 10 5张",
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rOverQty, /----超过单笔张数上限------/);
+      assert.equal(payCount, 0);
+    });
+
+    await test("11. Bitrefill 两步采购闭环（默认直发不入库 / 可选入库 / 防双扣 / 取消 / CSV台账）", async () => {
+      let payCount = 0;
+      let invSeq = 100;
+      const mockBf = {
+        isConfigured: () => true,
+        getAuthMode: () => "personal_bearer",
+        getBalance: async () => ({ balance: 300, currency: "USD" }),
+        resolveProduct: async ({ country, isTest }) => ({
+          id: isTest ? "test-gift-card-code" : `apple-${country.toLowerCase()}`,
+          name: isTest ? "Test Gift Card Code" : `Apple ${country}`,
+          country: isTest ? "TEST" : country,
+          currency: isTest ? "USD" : "EUR",
+          inStock: true,
+          packages: [{ id: `pkg<&>10`, value: "10" }, { id: `pkg<&>20`, value: "20" }],
+          range: null,
+        }),
+        matchDenomination: (prod, fv) => ({
+          mode: "package",
+          packageId: `${prod.id}<&>${fv}`,
+          value: fv,
+        }),
+        createInvoice: async ({ quantity }) => {
+          invSeq++;
+          return {
+            id: `inv_flow_${invSeq}`,
+            status: "unpaid",
+            payment: { method: "balance", price: 11.5 * quantity, currency: "USD" },
+            orders: [{ id: `ord_flow_${invSeq}`, status: "created" }],
+          };
+        },
+        payInvoice: async () => {
+          payCount++;
+          return { status: "complete" };
+        },
+        waitAndFetchOrders: async (invoiceId) => ({
+          invoice: { id: invoiceId, status: "complete" },
+          cards: [
+            {
+              orderId: `ord_${invoiceId}`,
+              status: "delivered",
+              code: `DIRECT-CODE-${invoiceId}`,
+              link: "",
+              pin: "",
+              instructions: "",
+              error: "",
+            },
+          ],
+        }),
+      };
+
+      const buyEngine = new CommandEngine({
+        db,
+        monitorStore,
+        bitrefillClient: mockBf,
+        config: {
+          ...config,
+          bitrefill: {
+            buyAdmins: ["店主本人"],
+            buyAllowedGroups: ["Card 库存管理"],
+            buyGroupOnly: true,
+            maxQty: 5,
+            maxAmountUsd: 200,
+            confirmTtlSec: 180,
+          },
+        },
+      });
+
+      const beforeAtStock = db.getSkuStats("apple", "AT", 10).count;
+
+      // 1) 默认直发模式：采购 AT 10
+      const rPrep = await buyEngine.handleMessage({
+        text: "@小六机器人 采购 AT 10",
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rPrep, /----Bitrefill 采购确认单------/);
+      assert.match(rPrep, /默认直发\(不入库\)/);
+      const codeMatch = rPrep.match(/确认 (\d{4,6})/);
+      assert.ok(codeMatch, "应生成 4~6 位确认码");
+      const code1 = codeMatch[1];
+      assert.equal(payCount, 0, "预下单阶段绝对不可扣款");
+
+      // 非店主尝试替店主确认 -> 拦截
+      const rHijack = await buyEngine.handleMessage({
+        text: `@小六机器人 确认 ${code1}`,
+        chatId: "Card 库存管理",
+        senderName: "客服小张",
+        isGroup: true,
+      });
+      assert.match(rHijack, /----无采购权限------/);
+      assert.equal(payCount, 0);
+
+      // 店主确认 -> 扣款出卡（默认直发，不增加库存）
+      const rDone = await buyEngine.handleMessage({
+        text: `@小六机器人 确认 ${code1}`,
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rDone, /----Bitrefill 采购成功------/);
+      assert.match(rDone, /卡密: DIRECT-CODE-inv_flow_101/);
+      assert.match(rDone, /直发\(未入库,已记采购台账\)/);
+      assert.equal(payCount, 1);
+      assert.equal(db.getSkuStats("apple", "AT", 10).count, beforeAtStock, "默认直发不应写入在库库存");
+
+      // 重复确认同一确认码 -> 幂等拦截，绝不二次扣款
+      const rDupPay = await buyEngine.handleMessage({
+        text: `@小六机器人 确认 ${code1}`,
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rDupPay, /----不可重复确认------/);
+      assert.equal(payCount, 1);
+
+      // 2) 可选加「入库」参数 -> 买完自动入库
+      const rPrepIn = await buyEngine.handleMessage({
+        text: "@小六机器人 买 AT 10 入库",
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rPrepIn, /买后自动入库/);
+      const code2 = rPrepIn.match(/确认 (\d{4,6})/)[1];
+      const rDoneIn = await buyEngine.handleMessage({
+        text: `@小六机器人 确认 ${code2}`,
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rDoneIn, /已自动入库 \(LK\d{12}\)/);
+      assert.equal(db.getSkuStats("apple", "AT", 10).count, beforeAtStock + 1);
+
+      // 3) 取消预下单
+      const rPrepCancel = await buyEngine.handleMessage({
+        text: "@小六机器人 采购 测试 10",
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rPrepCancel, /----Bitrefill 测试预下单------/);
+      const code3 = rPrepCancel.match(/确认 (\d{4,6})/)[1];
+      const rCancel = await buyEngine.handleMessage({
+        text: `@小六机器人 取消 ${code3}`,
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rCancel, /----已取消采购预下单------/);
+
+      // 4) 查买指令与本地采购 CSV 落盘校验
+      const rQuery = await buyEngine.handleMessage({
+        text: `@小六机器人 查买 ${code1}`,
+        chatId: "Card 库存管理",
+        senderName: "店主本人",
+        isGroup: true,
+      });
+      assert.match(rQuery, /DIRECT-CODE-inv_flow_101/);
+
+      const bfCsv = fs.readFileSync(path.join(tmpDir, "logs", "bitrefill_purchases.csv"), "utf8");
+      assert.ok(bfCsv.startsWith("\uFEFF"));
+      assert.match(bfCsv, /采购时间\(北京时间\),日期,国家,系列,商品名,面值,面值币种,兑换码/);
+      assert.match(bfCsv, /DIRECT-CODE-inv_flow_101/);
+      assert.match(bfCsv, /默认直发/);
+      assert.match(bfCsv, /采购并入库/);
+
+      const flatRecords = db.listBitrefillCodeRecords({ limit: 20 });
+      assert.ok(flatRecords.some((r) => r.code === "DIRECT-CODE-inv_flow_101" && r.country === "AT"));
+    });
+
+    await test("12. 待办事项提醒（@机器人 代办 / 完成代办 / 清代办 + 全指令回复尾部展示）", async () => {
+      // 1) 初始无待办时，任意回复尾部必须显示「待办事项: 无」
+      const rEmpty = await engine.handleMessage({
+        text: "@小六机器人 查询",
+        chatId: "Card 库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(rEmpty, /待办事项: 无$/);
+
+      // 2) 添加第一条待办（支持标准写法与中文事项）
+      const rAdd1 = await engine.handleMessage({
+        text: "@小六机器人 代办 晚上给买家补发AT20",
+        chatId: "Card 库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(rAdd1, /----已添加待办------/);
+      assert.match(rAdd1, /待办事项:\n1\. \[#\d+\] 晚上给买家补发AT20$/);
+
+      // 3) 添加第二条待办（兼容连写「代办给Bitrefill充余额」）
+      const rAdd2 = await engine.handleMessage({
+        text: "@小六机器人 代办给Bitrefill充余额",
+        chatId: "Card 库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(rAdd2, /----已添加待办------/);
+
+      // 4) 回复任意其他指令（如查价/帮助）时，尾部自动附带全部未完成待办
+      const rOther = await engine.handleMessage({
+        text: "@小六机器人 帮助",
+        chatId: "Card 库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(rOther, /1\. \[#1\] 晚上给买家补发AT20/);
+      assert.match(rOther, /2\. \[#2\] 给Bitrefill充余额/);
+
+      // 5) 群内未 @机器人 普通闲聊依然静默返回 null，绝不误发待办
+      const rIdle = await engine.handleMessage({
+        text: "收到",
+        chatId: "Card 库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.equal(rIdle, null);
+
+      // 6) 完成第一条待办 -> 尾部仅剩第 2 条
+      const rDone1 = await engine.handleMessage({
+        text: "@小六机器人 完成代办 1",
+        chatId: "Card 库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(rDone1, /----待办已完成------/);
+      assert.doesNotMatch(rDone1, /1\. \[#1\] 晚上给买家补发AT20/);
+      assert.match(rDone1, /1\. \[#2\] 给Bitrefill充余额$/);
+
+      // 7) 清空剩余待办 -> 尾部恢复「待办事项: 无」
+      const rClr = await engine.handleMessage({
+        text: "@小六机器人 清代办",
+        chatId: "Card 库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(rClr, /----待办已清空------/);
+      assert.match(rClr, /待办事项: 无$/);
     });
 
     console.log(`\n🎉 全部 ${passed} 项端到端自测通过！`);

@@ -6,6 +6,7 @@ import { loadBotConfig } from "./config.mjs";
 import { InventoryDB, getShanghaiTimeParts } from "./db.mjs";
 import { MonitorDataStore } from "./pricing.mjs";
 import { CommandEngine } from "./commands.mjs";
+import { BitrefillClient } from "./bitrefill-client.mjs";
 import { WeChatPadAdapter } from "./wechat-adapter.mjs";
 import { getBrandMeta, getCountryMeta } from "./catalog.mjs";
 
@@ -127,24 +128,43 @@ function buildConsoleHtml() {
         <button class="qbtn" onclick="fillAndSend('查价 GB 20')">查价 GB 20</button>
         <button class="qbtn" onclick="fillAndSend('统计')">本月统计</button>
         <button class="qbtn" onclick="fillAndSend('查单')">最近订单簿</button>
+        <button class="qbtn" onclick="fillAndSend('余额')">Bitrefill余额</button>
+        <button class="qbtn" onclick="fillAndSend('采购 测试 10')">采购测试卡</button>
+        <button class="qbtn" onclick="fillAndSend('查买')">最近采购单</button>
+        <button class="qbtn" onclick="fillAndSend('代办')">待办清单</button>
         <button class="qbtn" onclick="fillInput('入库 AT 10 CODE-AT10-0001')">单张入库模板</button>
         <button class="qbtn" onclick="fillInput('入库 GB 20 成本180\\nCODE-GB20-0001\\nCODE-GB20-0002')">批量入库模板</button>
       </div>
-      <textarea id="cmdInput" placeholder="输入指令（Ctrl/Cmd + Enter 发送），如：入库 AT 10 兑换码 / 出库 GB 20 / 查询 / 统计..."></textarea>
+      <textarea id="cmdInput" placeholder="输入指令（Ctrl/Cmd + Enter 发送），如：入库 AT 10 兑换码 / 出库 GB 20 / 采购 AT 10 / 代办 补货..."></textarea>
       <div class="actions">
         <span class="sub">群内 @机器人 后发同样指令即可触发</span>
         <button class="btn" onclick="sendCmd()">发送执行</button>
+      </div>
+      <div class="box" style="margin-top:12px;margin-bottom:0;">
+        <div class="sec-title" style="margin:0 0 6px;">
+          <span>📌 待办事项提醒（群回复尾部自动展示）</span>
+          <div style="display:flex;gap:6px;">
+            <input id="todoQuickInput" placeholder="输入待办事项回车添加..." style="padding:4px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;width:190px;" />
+            <button class="qbtn" onclick="addTodoQuick()">+ 添加</button>
+          </div>
+        </div>
+        <div id="todoListBox" class="sub">加载中...</div>
       </div>
     </div>
 
     <div class="card">
       <div class="tabs">
         <button class="tab active" id="tabBridge" onclick="switchTab('bridge')">🪟 Win10 微信桥接</button>
+        <button class="tab" id="tabBitrefill" onclick="switchTab('bitrefill')">🛒 Bitrefill 采购</button>
         <button class="tab" id="tabStats" onclick="switchTab('stats')">📊 统计 & 订单簿</button>
         <button class="tab" id="tabInv" onclick="switchTab('inv')">📦 库存汇总</button>
         <button class="tab" id="tabLogs" onclick="switchTab('logs')">📋 操作流水</button>
       </div>
       <div id="panelBridge"></div>
+      <div id="panelBitrefill" style="display:none;">
+        <div id="bfRecordsBox"></div>
+        <div id="bfConfigBox" style="margin-top:14px;"></div>
+      </div>
       <div id="panelStats" style="display:none;"></div>
       <div id="panelInv" style="display:none;"></div>
       <div id="panelLogs" style="display:none;"></div>
@@ -214,6 +234,7 @@ document.getElementById('cmdInput').addEventListener('keydown', (e) => {
 function switchTab(name) {
   const defs = [
     ['bridge', 'tabBridge', 'panelBridge'],
+    ['bitrefill', 'tabBitrefill', 'panelBitrefill'],
     ['stats', 'tabStats', 'panelStats'],
     ['inv', 'tabInv', 'panelInv'],
     ['logs', 'tabLogs', 'panelLogs']
@@ -221,6 +242,87 @@ function switchTab(name) {
   for (const [k, btnId, panelId] of defs) {
     document.getElementById(btnId).classList.toggle('active', k === name);
     document.getElementById(panelId).style.display = k === name ? 'block' : 'none';
+  }
+}
+
+let bfConfigRendered = false;
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    if (btn) { const old = btn.textContent; btn.textContent = '已复制'; setTimeout(() => { btn.textContent = old; }, 1200); }
+  } catch {
+    prompt('请手动复制：', text);
+  }
+}
+
+async function addTodoQuick() {
+  const inp = document.getElementById('todoQuickInput');
+  const content = (inp ? inp.value : '').trim();
+  if (!content) return;
+  await api('/api/todos', { method: 'POST', body: JSON.stringify({ action: 'add', content }) });
+  if (inp) inp.value = '';
+  refreshAll();
+}
+
+async function completeTodoQuick(id) {
+  await api('/api/todos', { method: 'POST', body: JSON.stringify({ action: 'complete', id }) });
+  refreshAll();
+}
+
+document.getElementById('todoQuickInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); addTodoQuick(); }
+});
+
+function renderBitrefillConfigForm(cfg) {
+  const box = document.getElementById('bfConfigBox');
+  if (!box) return;
+  box.innerHTML =
+    '<div class="box" style="margin-bottom:0;">' +
+      '<div class="sec-title" style="margin:0 0 8px;">' +
+        '<span>⚙️ Bitrefill 快捷配置（免改 NAS .env，保存即热生效并持久化）</span>' +
+        '<span class="pill ' + (cfg.configured ? 'ok' : 'warn') + '">' + (cfg.configured ? '密钥已配 ' + esc(cfg.apiKeyMasked || '') : '未配密钥') + '</span>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
+        '<div><div class="sub">Bitrefill API Key（留空保持当前密钥不变）</div><input id="bfCfgKey" type="password" placeholder="' + (cfg.configured ? '已配置，如需更换请粘贴新 Key' : '粘贴 BITREFILL_API_KEY') + '" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">独立代理（仅 Bitrefill 走代理，不影响微信）</div><input id="bfCfgProxy" value="' + esc(cfg.proxy || '') + '" placeholder="如 http://mihomo:7890（留空直连）" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">允许采购的店主微信（逗号分隔）</div><input id="bfCfgAdmins" value="' + esc((cfg.buyAdmins || []).join(',')) + '" placeholder="Guldan-Warlock" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">锁定采购工作群（逗号分隔）</div><input id="bfCfgGroups" value="' + esc((cfg.buyAllowedGroups || []).join(',')) + '" placeholder="Card库存管理" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">单笔最多张数 / 单笔上限($)</div><div style="display:flex;gap:6px;"><input id="bfCfgMaxQty" type="number" min="1" max="20" value="' + esc(cfg.maxQty || 5) + '" style="width:80px;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /><input id="bfCfgMaxUsd" type="number" min="1" value="' + esc(cfg.maxAmountUsd || 200) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div></div>' +
+        '<div style="display:flex;align-items:flex-end;gap:10px;"><label class="sub" style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="bfCfgGroupOnly" type="checkbox" ' + (cfg.buyGroupOnly !== false ? 'checked' : '') + ' /> 仅限工作群 @机器人 可买</label></div>' +
+      '</div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+        '<span id="bfCfgMsg" class="sub">配置存入 NAS SQLite，容器重启不丢失。</span>' +
+        '<button class="btn" onclick="saveBitrefillConfig()">保存并立即生效</button>' +
+      '</div>' +
+    '</div>';
+  bfConfigRendered = true;
+}
+
+async function saveBitrefillConfig() {
+  const msgEl = document.getElementById('bfCfgMsg');
+  const payload = {
+    apiKey: (document.getElementById('bfCfgKey')?.value || '').trim(),
+    proxy: (document.getElementById('bfCfgProxy')?.value || '').trim(),
+    buyAdmins: (document.getElementById('bfCfgAdmins')?.value || '').trim(),
+    buyAllowedGroups: (document.getElementById('bfCfgGroups')?.value || '').trim(),
+    maxQty: Number(document.getElementById('bfCfgMaxQty')?.value || 5),
+    maxAmountUsd: Number(document.getElementById('bfCfgMaxUsd')?.value || 200),
+    buyGroupOnly: Boolean(document.getElementById('bfCfgGroupOnly')?.checked)
+  };
+  try {
+    const res = await api('/api/bitrefill/config', { method: 'POST', body: JSON.stringify(payload) });
+    if (res.ok) {
+      bfConfigRendered = false;
+      renderBitrefillConfigForm(res.config);
+      const m = document.getElementById('bfCfgMsg');
+      if (m) m.textContent = '✅ 已保存并热生效（无需重启容器）';
+      refreshAll();
+    } else if (msgEl) {
+      msgEl.textContent = '❌ 保存失败: ' + (res.error || '未知错误');
+    }
+  } catch (e) {
+    if (msgEl) msgEl.textContent = '❌ 请求失败: ' + e.message;
   }
 }
 
@@ -254,17 +356,34 @@ async function addManualGroup() {
 async function refreshAll() {
   try {
     const qs = '?range=' + encodeURIComponent(statsRange) + (statsCountry ? '&country=' + encodeURIComponent(statsCountry) : '');
-    const [st, inv, logs, stData] = await Promise.all([
+    const [st, inv, logs, stData, bfData, todoData] = await Promise.all([
       api('/api/status'),
       api('/api/inventory'),
       api('/api/logs'),
-      api('/api/stats' + qs)
+      api('/api/stats' + qs),
+      api('/api/bitrefill/orders'),
+      api('/api/todos')
     ]);
+
+    const openTodos = (todoData && todoData.todos) || [];
+    const todoBox = document.getElementById('todoListBox');
+    if (todoBox) {
+      todoBox.innerHTML = openTodos.length
+        ? openTodos.map((t, i) =>
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;border-bottom:1px dashed var(--border);">' +
+              '<span><strong>' + (i + 1) + '. [#' + esc(t.id) + ']</strong> ' + esc(t.content) + '</span>' +
+              '<button class="qbtn" style="padding:2px 7px;font-size:11px;" onclick="completeTodoQuick(' + Number(t.id) + ')">完成</button>' +
+            '</div>'
+          ).join('')
+        : '待办事项: 无（群里发「@机器人 代办 事情」或右侧直接添加）';
+    }
 
     const br = st.bridge || {};
     const brOk = Boolean(br.online);
+    const bf = st.bitrefill || {};
     document.getElementById('statusBadges').innerHTML =
       '<span class="pill ' + (brOk ? 'ok' : 'warn') + '">Win10桥接: ' + (brOk ? '在线 (' + esc(br.botName || br.libName || 'PC微信') + ')' : '等待连接') + '</span>' +
+      '<span class="pill ' + (bf.configured ? 'ok' : 'warn') + '">Bitrefill: ' + (bf.configured ? (bf.adminCount > 0 ? '就绪(店主白名单' + bf.adminCount + '人)' : '未绑店主白名单') : '未配置Key') + '</span>' +
       '<span class="pill">监控数据: ' + esc(st.monitorUpdatedAt ? new Date(st.monitorUpdatedAt).toLocaleString('zh-CN') : '未加载') + '</span>' +
       '<span class="pill">在库总数: ' + esc(inv.totalCards) + ' 张</span>';
 
@@ -317,6 +436,36 @@ async function refreshAll() {
           '</tbody></table>'
         : '<p class="sub">Win10 桥接启动并在群里 @机器人 发消息后，此处会自动显示最近活跃会话。</p>');
 
+    // 1.5 Bitrefill 采购兑换码独立管理页（无需入库）
+    const bfRecords = (bfData && bfData.records) || [];
+    const bfCfg = (bfData && bfData.config) || {};
+    document.getElementById('bfRecordsBox').innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
+        '<div><strong>Bitrefill 兑换码专表（独立记账，不入库存）</strong><div class="sub">📁 自动落盘: <span class="mono">/紫盘1-NAS空间/card-monitor-bot/bot-data/logs/bitrefill_purchases.csv</span></div></div>' +
+        '<a class="btn" href="/api/export/bitrefill' + tokenSuffix('?') + '" download="bitrefill_purchases.csv">⬇️ 下载 Bitrefill 兑换码 CSV</a>' +
+      '</div>' +
+      (bfRecords.length
+        ? '<table><thead><tr><th>采购时间</th><th>国家/面值</th><th>兑换码 / 链接</th><th>成本</th><th>状态</th></tr></thead><tbody>' +
+          bfRecords.slice(0, 40).map(r => {
+            const codeVal = r.code || r.link || '';
+            const codeHtml = codeVal
+              ? '<span class="mono">' + esc(codeVal) + '</span>' + (r.pin ? '<div class="sub mono">PIN: ' + esc(r.pin) + '</div>' : '') + ' <button class="qbtn" style="padding:1px 6px;font-size:11px;" data-c="' + esc(codeVal) + '" onclick="copyText(this.dataset.c, this)">复制</button>'
+              : '<span class="sub">' + esc(r.note || '-') + '</span>';
+            const costHtml = r.isTest
+              ? '免费(测)'
+              : (r.unitPay != null ? esc(r.unitPay + ' ' + r.payCurrency) : '-') + (r.unitCny != null ? '<div class="sub">¥' + Number(r.unitCny).toFixed(2) + '</div>' : '');
+            return '<tr><td class="mono">' + esc((r.time || '').slice(5, 16)) +
+              '</td><td class="mono">' + esc((r.isTest ? '[测]' : '') + r.country + ' ' + r.faceValue + ' ' + r.currency) +
+              '</td><td>' + codeHtml +
+              '</td><td class="mono">' + costHtml +
+              '</td><td>' + esc(r.statusLabel) + '</td></tr>';
+          }).join('') +
+          '</tbody></table>'
+        : '<p class="sub">暂无 Bitrefill 采购记录。可在群内 @机器人 发送「采购 测试 10」免费演练，或「采购 AT 10」正式采购。</p>');
+    if (!bfConfigRendered) {
+      renderBitrefillConfigForm(bfCfg);
+    }
+
     // 2. 统计 & 订单号簿面板
     const totals = (stData.stats && stData.stats.totals) || { inCount: 0, outCount: 0, currentStock: 0, inCostCny: 0 };
     const statItems = (stData.stats && stData.stats.items) || [];
@@ -334,6 +483,7 @@ async function refreshAll() {
           '<a class="qbtn" href="/api/export/order_book' + tokenSuffix('?') + '" download="order_book.csv">⬇️ 订单号簿CSV</a>' +
           '<a class="qbtn" href="/api/export/ledger' + tokenSuffix('?') + '" download="stock_ledger.csv">⬇️ 进出库明细CSV</a>' +
           '<a class="qbtn" href="/api/export/stats' + tokenSuffix('?') + '" download="stats_summary.csv">⬇️ 月度汇总CSV</a>' +
+          '<a class="qbtn" href="/api/export/bitrefill' + tokenSuffix('?') + '" download="bitrefill_purchases.csv">⬇️ Bitrefill采购CSV</a>' +
         '</div>' +
       '</div>' +
       '<div class="kpi-grid">' +
@@ -387,10 +537,11 @@ setInterval(refreshAll, 15000);
 </html>`;
 }
 
-export async function createBotRuntime(configOverrides = {}) {
+export async function createBotRuntime(configOverrides = {}, { bitrefillClient: customBitrefill = null } = {}) {
   const config = await loadBotConfig(configOverrides);
   const db = new InventoryDB(config.dbPath);
   const monitorStore = new MonitorDataStore(config.monitorDataPath);
+  const bitrefillClient = customBitrefill || new BitrefillClient(config.bitrefill);
 
   // 从 SQLite 恢复持久化的设备 Key 与网页白名单配置
   if (!config.wechat.key) {
@@ -416,7 +567,56 @@ export async function createBotRuntime(configOverrides = {}) {
     }
   }
 
-  const engine = new CommandEngine({ db, monitorStore, config });
+  // 从 SQLite 恢复后台网页保存的 Bitrefill 热配置（免去手动编辑 NAS .env）
+  const savedBfRaw = db.getSetting("bitrefill_settings", "");
+  if (savedBfRaw) {
+    try {
+      const savedBf = JSON.parse(savedBfRaw);
+      if (savedBf && typeof savedBf === "object") {
+        if (savedBf.apiKey) config.bitrefill.apiKey = String(savedBf.apiKey).trim();
+        if (savedBf.proxy !== undefined) config.bitrefill.proxy = String(savedBf.proxy || "").trim();
+        if (Array.isArray(savedBf.buyAdmins)) config.bitrefill.buyAdmins = savedBf.buyAdmins;
+        if (Array.isArray(savedBf.buyAllowedGroups)) {
+          config.bitrefill.buyAllowedGroups = savedBf.buyAllowedGroups;
+        }
+        if (typeof savedBf.buyGroupOnly === "boolean") {
+          config.bitrefill.buyGroupOnly = savedBf.buyGroupOnly;
+        }
+        if (Number(savedBf.maxQty) > 0) {
+          config.bitrefill.maxQty = Math.min(20, Math.floor(Number(savedBf.maxQty)));
+        }
+        if (Number(savedBf.maxAmountUsd) > 0) {
+          config.bitrefill.maxAmountUsd = Number(savedBf.maxAmountUsd);
+        }
+        if (!customBitrefill && typeof bitrefillClient.updateConfig === "function") {
+          bitrefillClient.updateConfig(config.bitrefill);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const getSafeBitrefillConfig = () => {
+    const key = String(config.bitrefill?.apiKey || "");
+    const masked =
+      key.length > 10 ? `${key.slice(0, 5)}...${key.slice(-4)}` : key ? "已设置" : "";
+    return {
+      configured: bitrefillClient.isConfigured(),
+      authMode: bitrefillClient.getAuthMode(),
+      apiKeyMasked: masked,
+      proxy: config.bitrefill?.proxy || "",
+      hasProxy: Boolean(config.bitrefill?.proxy),
+      buyGroupOnly: config.bitrefill?.buyGroupOnly !== false,
+      buyAdmins: config.bitrefill?.buyAdmins || [],
+      adminCount: (config.bitrefill?.buyAdmins || []).length,
+      buyAllowedGroups: config.bitrefill?.buyAllowedGroups || [],
+      maxQty: config.bitrefill?.maxQty || 5,
+      maxAmountUsd: config.bitrefill?.maxAmountUsd || 200,
+    };
+  };
+
+  const engine = new CommandEngine({ db, monitorStore, config, bitrefillClient });
 
   const wechat = new WeChatPadAdapter({
     config,
@@ -530,6 +730,7 @@ export async function createBotRuntime(configOverrides = {}) {
             requireAtInGroup: config.requireAtInGroup,
             wechat: wechat.getStatus(),
             bridge: getBridgeSnapshot(),
+            bitrefill: getSafeBitrefillConfig(),
           });
         }
 
@@ -557,6 +758,103 @@ export async function createBotRuntime(configOverrides = {}) {
 
         if (req.method === "GET" && pathname === "/api/logs") {
           return sendJson(res, 200, { ok: true, logs: db.getRecentLogs(30) });
+        }
+
+        if (req.method === "GET" && pathname === "/api/bitrefill/orders") {
+          return sendJson(res, 200, {
+            ok: true,
+            records: db.listBitrefillCodeRecords({ limit: 100 }),
+            config: getSafeBitrefillConfig(),
+          });
+        }
+
+        if (req.method === "POST" && pathname === "/api/bitrefill/config") {
+          const raw = await readRequestBody(req);
+          const body = raw ? JSON.parse(raw) : {};
+          const splitList = (v) =>
+            Array.isArray(v)
+              ? v.map((s) => String(s).trim()).filter(Boolean)
+              : String(v || "")
+                  .split(/[,，;；]+/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+
+          if (typeof body.apiKey === "string" && body.apiKey.trim()) {
+            config.bitrefill.apiKey = body.apiKey.trim();
+          }
+          if (body.proxy !== undefined) {
+            config.bitrefill.proxy = String(body.proxy || "").trim();
+          }
+          if (body.buyAdmins !== undefined) {
+            config.bitrefill.buyAdmins = splitList(body.buyAdmins);
+          }
+          if (body.buyAllowedGroups !== undefined) {
+            config.bitrefill.buyAllowedGroups = splitList(body.buyAllowedGroups);
+          }
+          if (body.buyGroupOnly !== undefined) {
+            config.bitrefill.buyGroupOnly = Boolean(body.buyGroupOnly);
+          }
+          if (Number(body.maxQty) > 0) {
+            config.bitrefill.maxQty = Math.min(20, Math.max(1, Math.floor(Number(body.maxQty))));
+          }
+          if (Number(body.maxAmountUsd) > 0) {
+            config.bitrefill.maxAmountUsd = Math.max(1, Number(body.maxAmountUsd));
+          }
+
+          if (typeof bitrefillClient.updateConfig === "function") {
+            bitrefillClient.updateConfig(config.bitrefill);
+          }
+
+          db.setSetting(
+            "bitrefill_settings",
+            JSON.stringify({
+              apiKey: config.bitrefill.apiKey,
+              proxy: config.bitrefill.proxy,
+              buyAdmins: config.bitrefill.buyAdmins,
+              buyAllowedGroups: config.bitrefill.buyAllowedGroups,
+              buyGroupOnly: config.bitrefill.buyGroupOnly,
+              maxQty: config.bitrefill.maxQty,
+              maxAmountUsd: config.bitrefill.maxAmountUsd,
+            })
+          );
+          db.logOp({
+            action: "bf_config_update",
+            actor: "console-admin",
+            summary: `更新 Bitrefill 后台配置 (店主:${config.bitrefill.buyAdmins.join(",") || "空"}, 群:${config.bitrefill.buyAllowedGroups.join(",") || "全部"}, 代理:${config.bitrefill.proxy ? "已设" : "直连"})`,
+          });
+
+          return sendJson(res, 200, { ok: true, config: getSafeBitrefillConfig() });
+        }
+
+        if (req.method === "GET" && pathname === "/api/todos") {
+          return sendJson(res, 200, {
+            ok: true,
+            todos: db.listTodos({ status: "open", limit: 30 }),
+          });
+        }
+
+        if (req.method === "POST" && pathname === "/api/todos") {
+          const raw = await readRequestBody(req);
+          const body = raw ? JSON.parse(raw) : {};
+          const action = String(body.action || "add").trim().toLowerCase();
+          if (action === "complete") {
+            const resTodo = db.completeTodo(body.id, { actor: "控制台", chatId: "web-console" });
+            return sendJson(res, 200, { ...resTodo, todos: db.listTodos({ status: "open" }) });
+          }
+          if (action === "clear") {
+            const resClr = db.clearTodos({ actor: "控制台", chatId: "web-console" });
+            return sendJson(res, 200, { ...resClr, todos: [] });
+          }
+          const content = String(body.content || "").trim();
+          if (!content) {
+            return sendJson(res, 400, { ok: false, error: "待办内容不能为空" });
+          }
+          const created = db.addTodo({ content, actor: "控制台", chatId: "web-console" });
+          return sendJson(res, 200, {
+            ok: true,
+            todo: created,
+            todos: db.listTodos({ status: "open" }),
+          });
         }
 
         if (req.method === "GET" && pathname === "/api/stats") {
@@ -622,6 +920,10 @@ export async function createBotRuntime(configOverrides = {}) {
             db._rewriteStatsSummaryCsv();
             filePath = path.join(db.logsDir, "stats_summary.csv");
             fileName = "stats_summary.csv";
+          } else if (kind === "bitrefill") {
+            db._rewriteBitrefillCsv();
+            filePath = path.join(db.logsDir, "bitrefill_purchases.csv");
+            fileName = "bitrefill_purchases.csv";
           } else if (kind === "daily") {
             const d = urlObj.searchParams.get("date") || getShanghaiTimeParts().date;
             if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) {
@@ -691,7 +993,7 @@ export async function createBotRuntime(configOverrides = {}) {
             });
           }
 
-          const reply = engine.handleMessage({
+          const reply = await engine.handleMessage({
             text,
             chatId,
             senderId,
@@ -745,7 +1047,7 @@ export async function createBotRuntime(configOverrides = {}) {
           const raw = await readRequestBody(req);
           const body = raw ? JSON.parse(raw) : {};
           const text = String(body.text || "");
-          const reply = engine.handleMessage({
+          const reply = await engine.handleMessage({
             text,
             chatId: body.chatId || "web-console",
             senderId: body.senderId || "console-admin",

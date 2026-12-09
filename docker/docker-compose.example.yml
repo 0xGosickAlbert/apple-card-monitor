@@ -50,6 +50,10 @@ services:
       - BOT_PORT=3457
       - BOT_DB_PATH=/data/inventory.db
       - MONITOR_DATA_PATH=/monitor-data/latest.json
+      # Bitrefill 采购独立代理（仅 API 走 mihomo，不影响微信直连 IP）与店主白名单
+      # - BITREFILL_PROXY=http://mihomo:7890
+      # - BITREFILL_BUY_ADMINS=你的微信昵称
+      # - BITREFILL_BUY_GROUP_ONLY=true
       # 接入你 NAS 上的 WeChatPadPro（若在同一 Compose 中可写 http://wechatpadpro:1238，或填 NAS 局域网 IP）
       # - WECHAT_MODE=ws
       # - WECHAT_PAD_URL=http://192.168.1.100:1238

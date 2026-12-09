@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.request
 
-BRIDGE_VERSION = "1.2.2"
+BRIDGE_VERSION = "1.3.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "bridge_config.json")
 
@@ -379,7 +379,7 @@ class WinWeChatBridge:
                 f"{self.cfg['nas_url']}/api/bridge/message",
                 payload,
                 token=self.cfg.get("console_token", ""),
-                timeout=15,
+                timeout=45,
             )
             reply = str(resp.get("reply") or "").strip()
             if reply:
