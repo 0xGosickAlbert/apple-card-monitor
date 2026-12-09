@@ -211,6 +211,32 @@ export function extractInvoicePayment(invoice) {
   return { price: Number.isFinite(priceNum) ? priceNum : 0, currency: rawCur, rawCurrency: rawCur };
 }
 
+const CURRENCY_MINOR_DECIMALS = {
+  USD: 2,
+  EUR: 2,
+  BTC: 8,
+  XBT: 8,
+};
+
+function normalizeMinorBalance(rawVal, currency, itemDecimals, topDecimals, topCurrency, hasMinorUnits) {
+  const num = Number(rawVal ?? 0);
+  if (!Number.isFinite(num)) return 0;
+  if (!hasMinorUnits) return num;
+  const cur = String(currency || "").toUpperCase();
+  let dec = null;
+  if (Number.isInteger(itemDecimals) && itemDecimals >= 0) {
+    dec = itemDecimals;
+  } else if (cur && cur === topCurrency && Number.isInteger(topDecimals) && topDecimals >= 0) {
+    dec = topDecimals;
+  } else if (Object.prototype.hasOwnProperty.call(CURRENCY_MINOR_DECIMALS, cur)) {
+    dec = CURRENCY_MINOR_DECIMALS[cur];
+  } else if (Number.isInteger(topDecimals) && topDecimals >= 0) {
+    dec = topDecimals;
+  }
+  if (!dec) return num;
+  return Number((num / 10 ** dec).toFixed(dec));
+}
+
 export class BitrefillClient {
   constructor(cfg = {}) {
     this.apiBase = (cfg.apiBase || DEFAULT_API_BASE).replace(/\/+$/, "");
@@ -362,17 +388,39 @@ export class BitrefillClient {
     }
     const res = await this._request("/accounts/balance");
     const d = res?.data || {};
+    const topCurrency = String(d.currency || "USD").toUpperCase();
+    const topDecimals = Number.isInteger(d.decimals) ? d.decimals : null;
+    // Bitrefill v2 /accounts/balance 带 decimals 字段时，balance 与 balances[] 均为最小货币单位整数（USD=美分/100，BTC=聪/1e8）
+    const hasMinorUnits = topDecimals !== null;
+
     const list = Array.isArray(d.balances)
-      ? d.balances.map((b) => ({
-          currency: String(b.currency || "").toUpperCase(),
-          balance: Number(b.balance ?? 0),
-          primary: Boolean(b.primary),
-        }))
+      ? d.balances.map((b) => {
+          const cur = String(b.currency || "").toUpperCase();
+          return {
+            currency: cur,
+            balance: normalizeMinorBalance(
+              b.balance,
+              cur,
+              Number.isInteger(b.decimals) ? b.decimals : null,
+              topDecimals,
+              topCurrency,
+              hasMinorUnits
+            ),
+            primary: Boolean(b.primary),
+          };
+        })
       : [];
 
     const primaryItem = list.find((b) => b.primary) || {
-      currency: String(d.currency || "USD").toUpperCase(),
-      balance: Number(d.balance ?? 0),
+      currency: topCurrency,
+      balance: normalizeMinorBalance(
+        d.balance,
+        topCurrency,
+        topDecimals,
+        topDecimals,
+        topCurrency,
+        hasMinorUnits
+      ),
       primary: true,
     };
 

@@ -873,28 +873,31 @@ async function runTests() {
       assert.ok(elapsed < 220, `3 张卡应并发拉取（实际耗时 ${elapsed}ms）`);
     });
 
-    await test("14. 多币种余额默认提取 USD 子账户 + 账单 price_usd / BTC聪整数解析", async () => {
+    await test("14. 多币种余额最小单位换算（美分/欧分/聪）+ 账单 price_usd 解析", async () => {
       const { BitrefillClient, extractInvoicePayment } = await import("./bitrefill-client.mjs");
       const bf = new BitrefillClient({ apiKey: "dummy_test_key" });
       bf._request = async () => ({
         data: {
-          balance: 0,
-          currency: "BTC",
-          decimals: 8,
+          balance: 10000,
+          currency: "USD",
+          decimals: 2,
           balances: [
-            { currency: "BTC", balance: 0, primary: true },
-            { currency: "EUR", balance: 12.5, primary: false },
-            { currency: "USD", balance: 88.6, primary: false },
+            { currency: "BTC", balance: 150000, primary: false },
+            { currency: "EUR", balance: 1250, primary: false },
+            { currency: "USD", balance: 10000, primary: true },
           ],
         },
       });
 
       const bal = await bf.getBalance();
       assert.equal(bal.currency, "USD");
-      assert.equal(bal.balance, 88.6);
-      assert.equal(bal.primaryCurrency, "BTC");
-      assert.equal(bal.otherBalances.length, 1);
-      assert.equal(bal.otherBalances[0].currency, "EUR");
+      assert.equal(bal.balance, 100);
+      assert.equal(bal.primaryCurrency, "USD");
+      assert.equal(bal.otherBalances.length, 2);
+      const eurSub = bal.otherBalances.find((x) => x.currency === "EUR");
+      const btcSub = bal.otherBalances.find((x) => x.currency === "BTC");
+      assert.equal(eurSub.balance, 12.5);
+      assert.equal(btcSub.balance, 0.0015);
 
       // 优先取 price_usd 避免把 BTC 聪整数 21857 错当金额
       const p1 = extractInvoicePayment({
