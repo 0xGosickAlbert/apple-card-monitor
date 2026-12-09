@@ -381,13 +381,35 @@ export class CommandEngine {
   }
 
   /**
-   * 统一消息入口（异步），返回回复文本；返回 null 表示不触发（忽略普通群聊）
+   * 扩展消息入口：返回 { reply, replies }，支持单条指令连续发送多条独立消息
+   * - replies[0] 为完整主回复（尾部自动附带待办事项）
+   * - replies[1..] 为独立便于复制的纯文本消息（如纯兑换码、纯「确认 4301」，不附带待办尾部）
+   */
+  async handleMessageEx(params) {
+    const res = await this._dispatchMessage(params);
+    if (!res) return { reply: null, replies: [] };
+
+    if (typeof res === "string") {
+      const main = `${res}\n${this._buildTodoFooter()}`;
+      return { reply: main, replies: [main] };
+    }
+
+    const baseText = String(res.text || "").trim();
+    if (!baseText) return { reply: null, replies: [] };
+    const main = `${baseText}\n${this._buildTodoFooter()}`;
+    const extras = Array.isArray(res.extras)
+      ? res.extras.map((s) => String(s || "").trim()).filter(Boolean)
+      : [];
+    return { reply: main, replies: [main, ...extras] };
+  }
+
+  /**
+   * 统一消息入口（异步），返回主回复文本；返回 null 表示不触发（忽略普通群聊）
    * 任何有效回复尾部均自动附带当前待办事项
    */
   async handleMessage(params) {
-    const reply = await this._dispatchMessage(params);
-    if (!reply) return null;
-    return `${reply}\n${this._buildTodoFooter()}`;
+    const { reply } = await this.handleMessageEx(params);
+    return reply;
   }
 
   async _dispatchMessage({
@@ -1748,7 +1770,14 @@ export class CommandEngine {
         `操作人: ${actor}`,
       ].filter(Boolean);
 
-      return lines.join("\n");
+      const mainText = lines.join("\n");
+      if (balanceLow) {
+        return mainText;
+      }
+      return {
+        text: mainText,
+        extras: [`确认 ${record.confirm_code}`],
+      };
     } catch (err) {
       return `----Bitrefill 预下单失败------\n${err.message}`;
     }
@@ -1927,7 +1956,18 @@ export class CommandEngine {
             ? "----Bitrefill 部分出卡------"
             : "----Bitrefill 发货失败------";
 
-      return this._formatBitrefillCardsReply(updated || orderRec, cards, { stockOrderNo, header });
+      const mainText = this._formatBitrefillCardsReply(updated || orderRec, cards, {
+        stockOrderNo,
+        header,
+      });
+      const pureCodes = delivered.map((c) => c.code || c.link).filter(Boolean);
+      if (pureCodes.length > 0) {
+        return {
+          text: mainText,
+          extras: [pureCodes.join("\n")],
+        };
+      }
+      return mainText;
     } catch (err) {
       this.db.updateBitrefillOrderResult(orderRec.invoice_id, {
         status: "paying",

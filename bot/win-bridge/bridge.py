@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-BRIDGE_VERSION = "1.4.0"
+BRIDGE_VERSION = "1.4.1"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "bridge_config.json")
 # 显式绕过 Windows 系统代理/PAC，确保局域网直连 NAS 毫秒级响应
@@ -394,15 +394,26 @@ class WinWeChatBridge:
                     timeout=45,
                 )
                 nas_ms = int((time.time() - t_nas0) * 1000)
-                reply = str(resp.get("reply") or "").strip()
-                if reply:
+                raw_replies = resp.get("replies")
+                if isinstance(raw_replies, list) and raw_replies:
+                    reply_list = [str(x).strip() for x in raw_replies if str(x or "").strip()]
+                else:
+                    single = str(resp.get("reply") or "").strip()
+                    reply_list = [single] if single else []
+
+                if reply_list:
                     t_send0 = time.time()
-                    ok = self._send_reply(chat_obj, info["chat_name"], reply)
+                    ok_all = True
+                    for item in reply_list:
+                        if not self._send_reply(chat_obj, info["chat_name"], item):
+                            ok_all = False
                     send_ms = int((time.time() - t_send0) * 1000)
                     total_ms = int((time.time() - t0) * 1000)
-                    if ok:
+                    if ok_all:
+                        total_chars = sum(len(x) for x in reply_list)
+                        cnt_tag = f"{len(reply_list)}条/" if len(reply_list) > 1 else ""
                         print(
-                            f"[回复] [{info['chat_name']}] 已发送 ({len(reply)}字 | NAS={nas_ms}ms, 发信={send_ms}ms, 总计={total_ms}ms)",
+                            f"[回复] [{info['chat_name']}] 已发送 ({cnt_tag}{total_chars}字 | NAS={nas_ms}ms, 发信={send_ms}ms, 总计={total_ms}ms)",
                             flush=True,
                         )
             except Exception as exc:

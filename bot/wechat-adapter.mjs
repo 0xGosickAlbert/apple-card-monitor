@@ -559,7 +559,15 @@ export class WeChatPadAdapter {
         replyText = `⚠️ 处理指令时发生内部错误：${err.message}`;
       }
 
-      if (replyText) {
+      if (Array.isArray(replyText)) {
+        const list = replyText.map((x) => String(x || "").trim()).filter(Boolean);
+        if (list.length) {
+          handled++;
+          for (const item of list) {
+            await this.enqueueSendText(msg.chatId, item);
+          }
+        }
+      } else if (replyText) {
         handled++;
         await this.enqueueSendText(msg.chatId, replyText);
       }

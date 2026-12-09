@@ -220,7 +220,8 @@ async function sendCmd() {
   el.value = '';
   try {
     const data = await api('/api/command', { method: 'POST', body: JSON.stringify({ text, senderName: '控制台' }) });
-    appendMsg('bot', data.reply || data.error || '(无回复)');
+    const list = Array.isArray(data.replies) && data.replies.length ? data.replies : [data.reply || data.error || '(无回复)'];
+    for (const msg of list) { appendMsg('bot', msg); }
     refreshAll();
   } catch (e) {
     appendMsg('bot', '请求失败: ' + e.message);
@@ -620,15 +621,17 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
 
   const wechat = new WeChatPadAdapter({
     config,
-    onMessage: async (msg) =>
-      engine.handleMessage({
+    onMessage: async (msg) => {
+      const { replies } = await engine.handleMessageEx({
         text: msg.text,
         chatId: msg.chatId,
         senderId: msg.senderId,
         senderName: msg.senderId,
         isGroup: msg.isGroup,
         isDirectCommand: false,
-      }),
+      });
+      return replies.length ? replies : null;
+    },
   });
 
   // Win10 PC 微信桥接运行状态追踪
@@ -993,7 +996,7 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
             });
           }
 
-          const reply = await engine.handleMessage({
+          const { reply, replies } = await engine.handleMessageEx({
             text,
             chatId,
             senderId,
@@ -1003,9 +1006,9 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
             botNameOverride,
           });
           if (reply) {
-            bridgeState.totalReplies += 1;
+            bridgeState.totalReplies += replies.length || 1;
           }
-          return sendJson(res, 200, { ok: true, reply });
+          return sendJson(res, 200, { ok: true, reply, replies });
         }
 
         // 下载 Win10 桥接脚本（自动注入当前 NAS URL）
@@ -1047,7 +1050,7 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
           const raw = await readRequestBody(req);
           const body = raw ? JSON.parse(raw) : {};
           const text = String(body.text || "");
-          const reply = await engine.handleMessage({
+          const { reply, replies } = await engine.handleMessageEx({
             text,
             chatId: body.chatId || "web-console",
             senderId: body.senderId || "console-admin",
@@ -1055,7 +1058,7 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
             isGroup: Boolean(body.isGroup),
             isDirectCommand: true,
           });
-          return sendJson(res, 200, { ok: true, reply });
+          return sendJson(res, 200, { ok: true, reply, replies });
         }
 
         if (req.method === "POST" && pathname === "/api/wechat/qrcode") {

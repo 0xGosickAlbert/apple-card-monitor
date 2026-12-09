@@ -914,6 +914,92 @@ async function runTests() {
       assert.ok(Math.abs(p2.price - 0.00021857) < 1e-10);
     });
 
+    await test("15. Bitrefill 采购确认单与采购成功独立双气泡（纯「确认 xxxx」与纯兑换码，无待办尾部）", async () => {
+      const mockBf = {
+        isConfigured: () => true,
+        getAuthMode: () => "personal_bearer",
+        getBalance: async () => ({ balance: 100, currency: "USD" }),
+        resolveProduct: async () => ({
+          id: "apple-poland",
+          name: "Apple Poland",
+          country: "PL",
+          currency: "PLN",
+          inStock: true,
+          packages: [{ id: "apple-poland<&>20", value: "20" }],
+          range: null,
+        }),
+        matchDenomination: () => ({ mode: "package", packageId: "apple-poland<&>20", value: 20 }),
+        createInvoice: async () => ({
+          id: "inv_bubble_001",
+          status: "unpaid",
+          payment: { method: "balance", currency: "USD", price: 5.09, price_usd: 5.09 },
+          orders: [{ id: "ord_bubble_001", status: "created" }],
+        }),
+        payInvoice: async () => ({
+          id: "inv_bubble_001",
+          status: "complete",
+          orders: [{ id: "ord_bubble_001", status: "delivered" }],
+        }),
+        waitAndFetchOrders: async () => ({
+          invoice: { id: "inv_bubble_001", status: "complete" },
+          cards: [
+            {
+              orderId: "ord_bubble_001",
+              status: "delivered",
+              code: "XY54ZT4JQFP6VJL4",
+              link: "",
+              pin: "",
+              instructions: "",
+              error: "",
+            },
+          ],
+        }),
+      };
+
+      const bubbleEngine = new CommandEngine({
+        db,
+        monitorStore,
+        bitrefillClient: mockBf,
+        config: {
+          ...config,
+          bitrefill: {
+            buyAdmins: ["Guldan-Warlock"],
+            buyAllowedGroups: ["Card库存管理"],
+            buyGroupOnly: true,
+            maxQty: 5,
+            maxAmountUsd: 200,
+            confirmTtlSec: 180,
+          },
+        },
+      });
+
+      // 1) 预下单返回 2 条独立回复：主确认单(含待办) + 纯「确认 xxxx」(无待办)
+      const prepEx = await bubbleEngine.handleMessageEx({
+        text: "@小六机器人 采购 PL 20",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.equal(prepEx.replies.length, 2);
+      assert.match(prepEx.replies[0], /----Bitrefill 采购确认单------/);
+      assert.match(prepEx.replies[0], /待办事项:/);
+      assert.match(prepEx.replies[1], /^确认 \d{4,6}$/);
+      assert.doesNotMatch(prepEx.replies[1], /待办事项/);
+
+      // 2) 确认出卡返回 2 条独立回复：主成功单(含待办) + 纯兑换码(无待办、无前缀)
+      const doneEx = await bubbleEngine.handleMessageEx({
+        text: `@小六机器人 ${prepEx.replies[1]}`,
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.equal(doneEx.replies.length, 2);
+      assert.match(doneEx.replies[0], /----Bitrefill 采购成功------/);
+      assert.match(doneEx.replies[0], /卡密: XY54ZT4JQFP6VJL4/);
+      assert.match(doneEx.replies[0], /待办事项:/);
+      assert.equal(doneEx.replies[1], "XY54ZT4JQFP6VJL4");
+    });
+
     console.log(`\n🎉 全部 ${passed} 项端到端自测通过！`);
   } finally {
     db.close();
