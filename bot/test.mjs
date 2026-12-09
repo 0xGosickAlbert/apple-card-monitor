@@ -839,6 +839,40 @@ async function runTests() {
       assert.match(rClr, /待办事项: 无$/);
     });
 
+    await test("13. 极速响应优化验证（payInvoice 直通零额外轮询 + 多卡并发拉取）", async () => {
+      const { BitrefillClient } = await import("./bitrefill-client.mjs");
+      let getInvoiceCalls = 0;
+      const orderCalls = [];
+      const bf = new BitrefillClient({ apiKey: "dummy_test_key" });
+      bf.getInvoice = async () => {
+        getInvoiceCalls++;
+        return { id: "inv_fast", status: "complete", orders: [] };
+      };
+      bf.getOrder = async (oid) => {
+        orderCalls.push(oid);
+        await new Promise((r) => setTimeout(r, 80));
+        return {
+          id: oid,
+          status: "delivered",
+          redemption_info: { code: `FAST-${oid}` },
+        };
+      };
+
+      const t0 = Date.now();
+      const res = await bf.waitAndFetchOrders("inv_fast", {
+        initialInvoice: {
+          id: "inv_fast",
+          status: "complete",
+          orders: [{ id: "o1", status: "delivered" }, { id: "o2", status: "delivered" }, { id: "o3", status: "delivered" }],
+        },
+      });
+      const elapsed = Date.now() - t0;
+      assert.equal(getInvoiceCalls, 0, "payInvoice 返回终态时不应再额外请求 GET /invoices/{id}");
+      assert.equal(orderCalls.length, 3);
+      assert.equal(res.cards.length, 3);
+      assert.ok(elapsed < 220, `3 张卡应并发拉取（实际耗时 ${elapsed}ms）`);
+    });
+
     console.log(`\n🎉 全部 ${passed} 项端到端自测通过！`);
   } finally {
     db.close();

@@ -17,6 +17,34 @@ const BRAND_SEARCH_QUERIES = {
   blizzard: ["blizzard", "battle.net"],
 };
 
+// 已实测验证的主力国家 Apple 直达 product_id，命中可省去首次 2 次 /products/search 请求
+const KNOWN_PRODUCT_SLUGS = {
+  apple: {
+    AT: "apple-austria",
+    IE: "apple-ireland",
+    GB: "apple-united-kingdom",
+    DE: "itunes-germany",
+    FR: "apple-france",
+    ES: "apple-spain",
+    IT: "itunes-italy",
+    NL: "itunes-netherlands",
+    BE: "itunes-belgium",
+    PT: "apple-portugal",
+    FI: "itunes-finland",
+    PL: "apple-poland",
+    NO: "apple-norway",
+    JP: "itunes-japan",
+    TR: "itunes-turkey",
+    AE: "apple-united-arab-emirates",
+    SA: "apple-gift-card-sa",
+    ID: "apple-itunes-indonesia",
+    IN: "app-store-and-itunes-inr-india",
+    BR: "app-store-and-itunes-brazil",
+    MX: "app-store-and-itunes-mexico",
+    CN: "app-store-and-itunes-cn",
+  },
+};
+
 const SLEEP = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -164,8 +192,11 @@ export class BitrefillClient {
 
     // 品牌商品列表缓存：brand -> { fetchedAt, items: [...] }
     this._brandCache = new Map();
-    // 商品详情短缓存（3分钟，减少高频查价开销）
+    // 商品详情缓存（默认 30 分钟，减少重复往返；下单时 Bitrefill 服务端会实时校验库存）
     this._detailCache = new Map();
+    this.detailTtlMs = Math.max(60000, Number(cfg.detailTtlMs) || 30 * 60 * 1000);
+    // 余额短缓存（供预下单并发复用，扣款后自动失效）
+    this._balanceCache = null;
   }
 
   /**
@@ -181,6 +212,7 @@ export class BitrefillClient {
     if (cfg.proxy !== undefined) this.proxy = String(cfg.proxy || "").trim();
     this._brandCache.clear();
     this._detailCache.clear();
+    this._balanceCache = null;
   }
 
   isConfigured() {
@@ -286,20 +318,26 @@ export class BitrefillClient {
     return this._request("/ping");
   }
 
-  async getBalance() {
+  async getBalance({ maxAgeMs = 0 } = {}) {
+    const now = Date.now();
+    if (maxAgeMs > 0 && this._balanceCache && now - this._balanceCache.fetchedAt < maxAgeMs) {
+      return this._balanceCache.data;
+    }
     const res = await this._request("/accounts/balance");
     const d = res?.data || {};
-    return {
+    const info = {
       balance: Number(d.balance ?? 0),
       currency: String(d.currency || "USD").toUpperCase(),
       raw: d,
     };
+    this._balanceCache = { fetchedAt: now, data: info };
+    return info;
   }
 
   async getProductDetail(productId, { forceFresh = false } = {}) {
     const now = Date.now();
     const cached = this._detailCache.get(productId);
-    if (!forceFresh && cached && now - cached.fetchedAt < 3 * 60 * 1000) {
+    if (!forceFresh && cached && now - cached.fetchedAt < this.detailTtlMs) {
       return cached.data;
     }
     const res = await this._request(`/products/${encodeURIComponent(productId)}`);
@@ -321,15 +359,17 @@ export class BitrefillClient {
     const queries = BRAND_SEARCH_QUERIES[brand] || [brand];
     const byId = new Map();
 
-    for (const q of queries) {
-      const res = await this._request(
-        `/products/search?q=${encodeURIComponent(q)}&limit=50&include_test_products=false`
-      );
+    // 多关键词并发搜索，大幅缩短首次目录拉取耗时
+    const responses = await Promise.all(
+      queries.map((q) =>
+        this._request(`/products/search?q=${encodeURIComponent(q)}&limit=50&include_test_products=false`)
+      )
+    );
+    for (const res of responses) {
       for (const item of res?.data || []) {
         const name = item.name || item.base_name || "";
         const detected = detectBrandSeries(name);
         if (detected !== brand) continue;
-        // 排除非官方礼品卡的衍生商品（如订阅/流媒体混杂），尽量按标准卡优先
         const country = normalizeCountry(item.country_code || item.country, name);
         if (!country) continue;
         if (!byId.has(item.id)) {
@@ -352,11 +392,11 @@ export class BitrefillClient {
   }
 
   /**
-   * 按品牌+国家匹配 Bitrefill 可购买商品，并拉取最新详情（校验库存与面值）
+   * 按品牌+国家匹配 Bitrefill 可购买商品（优先直达 slug + 30分钟详情缓存，免去多余搜索往返）
    */
-  async resolveProduct({ brand, country, isTest = false }) {
+  async resolveProduct({ brand, country, isTest = false, forceFresh = false }) {
     if (isTest) {
-      const detail = await this.getProductDetail("test-gift-card-code", { forceFresh: true });
+      const detail = await this.getProductDetail("test-gift-card-code", { forceFresh });
       return {
         id: detail.id || "test-gift-card-code",
         name: detail.name || "Test Gift Card Code",
@@ -368,8 +408,29 @@ export class BitrefillClient {
       };
     }
 
-    const items = await this._fetchBrandCatalog(brand);
     const targetCountry = String(country || "").toUpperCase();
+    const directSlug = KNOWN_PRODUCT_SLUGS[brand]?.[targetCountry];
+    if (directSlug) {
+      try {
+        const detail = await this.getProductDetail(directSlug, { forceFresh });
+        return {
+          id: detail.id || directSlug,
+          name: detail.name || directSlug,
+          country: targetCountry,
+          currency: String(detail.currency || "USD").toUpperCase(),
+          inStock: Boolean(detail.in_stock ?? true),
+          packages: detail.packages || [],
+          range: detail.range || null,
+        };
+      } catch (err) {
+        // 若直达 slug 失效（404/403），回退到目录搜索
+        if (err?.status !== 404 && err?.status !== 403 && err?.errorCode !== "not_found") {
+          throw err;
+        }
+      }
+    }
+
+    const items = await this._fetchBrandCatalog(brand);
     const candidates = items.filter((it) => it.country === targetCountry);
 
     if (!candidates.length) {
@@ -393,7 +454,7 @@ export class BitrefillClient {
     });
 
     const chosen = candidates[0];
-    const detail = await this.getProductDetail(chosen.id, { forceFresh: true });
+    const detail = await this.getProductDetail(chosen.id, { forceFresh });
     return {
       id: detail.id || chosen.id,
       name: detail.name || chosen.name,
@@ -490,6 +551,7 @@ export class BitrefillClient {
    * 触发余额支付（仅对未支付的 balance 账单生效）
    */
   async payInvoice(invoiceId) {
+    this._balanceCache = null;
     const res = await this._request(`/invoices/${encodeURIComponent(invoiceId)}/pay`, {
       method: "POST",
       body: {},
@@ -510,60 +572,75 @@ export class BitrefillClient {
   }
 
   /**
-   * 轮询发票直到终态，并拉取全部子订单的卡密/兑换信息
+   * 轮询发票直到终态并并发拉取全部子订单卡密
+   * - 若 payInvoice 返回体已直接包含终态发票，跳过多余的 GET /invoices/{id}
+   * - 轮询间隔采用前快后稳（400ms -> 700ms -> 1000ms）
+   * - 多张卡子订单并发拉取
    */
-  async waitAndFetchOrders(invoiceId, { maxAttempts = 15, intervalMs = 1800 } = {}) {
-    let invoice = null;
+  async waitAndFetchOrders(
+    invoiceId,
+    { initialInvoice = null, maxAttempts = 15, intervalMs = 1200 } = {}
+  ) {
+    let invoice = initialInvoice && typeof initialInvoice === "object" ? initialInvoice : null;
     const finalInvoiceStatuses = new Set(["complete", "denied", "payment_error", "blocked"]);
     const finalOrderStatuses = new Set(["delivered", "failed", "refunded"]);
 
-    for (let i = 0; i < maxAttempts; i++) {
-      invoice = await this.getInvoice(invoiceId);
-      const st = String(invoice?.status || "").toLowerCase();
-      const orders = Array.isArray(invoice?.orders) ? invoice.orders : [];
+    const isDone = (inv) => {
+      if (!inv) return false;
+      const st = String(inv.status || "").toLowerCase();
+      const orders = Array.isArray(inv.orders) ? inv.orders : [];
       const allOrdersDone =
         orders.length > 0 &&
         orders.every((o) => finalOrderStatuses.has(String(o.status || "").toLowerCase()));
+      return finalInvoiceStatuses.has(st) || allOrdersDone;
+    };
 
-      if (finalInvoiceStatuses.has(st) || allOrdersDone) {
-        break;
-      }
-      if (i < maxAttempts - 1) {
-        await SLEEP(intervalMs);
+    const fastDelays = [400, 600, 800, 1000];
+    if (!isDone(invoice)) {
+      for (let i = 0; i < maxAttempts; i++) {
+        if (i > 0 || invoice) {
+          const delay = fastDelays[i] ?? Math.min(1500, intervalMs);
+          await SLEEP(delay);
+        }
+        invoice = await this.getInvoice(invoiceId);
+        if (isDone(invoice)) {
+          break;
+        }
       }
     }
 
     const orderSummaries = Array.isArray(invoice?.orders) ? invoice.orders : [];
-    const cards = [];
-    for (const os of orderSummaries) {
-      try {
-        const det = await this.getOrder(os.id);
-        const ri = det?.redemption_info || {};
-        cards.push({
-          orderId: det?.id || os.id,
-          status: String(det?.status || os.status || "unknown").toLowerCase(),
-          code: ri.code || "",
-          link: ri.link || "",
-          pin: ri.pin || "",
-          instructions: ri.instructions || "",
-          expirationDate: ri.expiration_date || "",
-          error: det?.error || "",
-          refund: det?.refund || null,
-        });
-      } catch (err) {
-        cards.push({
-          orderId: os.id,
-          status: String(os.status || "unknown").toLowerCase(),
-          code: "",
-          link: "",
-          pin: "",
-          instructions: "",
-          expirationDate: "",
-          error: err.message,
-          refund: null,
-        });
-      }
-    }
+    const cards = await Promise.all(
+      orderSummaries.map(async (os) => {
+        try {
+          const det = await this.getOrder(os.id);
+          const ri = det?.redemption_info || {};
+          return {
+            orderId: det?.id || os.id,
+            status: String(det?.status || os.status || "unknown").toLowerCase(),
+            code: ri.code || "",
+            link: ri.link || "",
+            pin: ri.pin || "",
+            instructions: ri.instructions || "",
+            expirationDate: ri.expiration_date || "",
+            error: det?.error || "",
+            refund: det?.refund || null,
+          };
+        } catch (err) {
+          return {
+            orderId: os.id,
+            status: String(os.status || "unknown").toLowerCase(),
+            code: "",
+            link: "",
+            pin: "",
+            instructions: "",
+            expirationDate: "",
+            error: err.message,
+            refund: null,
+          };
+        }
+      })
+    );
 
     return { invoice, cards };
   }

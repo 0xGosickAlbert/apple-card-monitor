@@ -8,6 +8,7 @@ Windows PC 微信 -> 飞牛 NAS 礼品卡机器人桥接脚本
 """
 
 import collections
+import concurrent.futures
 import inspect
 import json
 import os
@@ -20,20 +21,22 @@ import time
 import urllib.error
 import urllib.request
 
-BRIDGE_VERSION = "1.3.0"
+BRIDGE_VERSION = "1.4.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "bridge_config.json")
+# 显式绕过 Windows 系统代理/PAC，确保局域网直连 NAS 毫秒级响应
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def load_config():
     default_cfg = {
         "nas_url": os.environ.get("NAS_BOT_URL", "http://127.0.0.1:3457").rstrip("/"),
-        "listen_chats": ["Card 库存管理"],
+        "listen_chats": ["Card库存管理"],
         "private_chats": [],
         "bot_name": "",
         "console_token": os.environ.get("BOT_CONSOLE_TOKEN", ""),
-        "poll_interval_sec": 0.8,
-        "min_send_interval_sec": 1.2,
+        "poll_interval_sec": 0.3,
+        "min_send_interval_sec": 0.5,
     }
     if os.path.exists(CONFIG_PATH):
         try:
@@ -64,7 +67,7 @@ def post_json(url, payload, token="", timeout=15):
     if token:
         headers["X-Console-Token"] = token
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
         return json.loads(raw) if raw else {}
 
@@ -98,10 +101,13 @@ class WinWeChatBridge:
         )
 
         self._send_lock = threading.Lock()
+        self._dedup_lock = threading.Lock()
         self._last_sent_at = 0.0
         self._recent_replies = collections.deque(maxlen=80)
         self._seen_fingerprints = collections.OrderedDict()
         self._stop_event = threading.Event()
+        self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="wx-worker")
+        self._send_supports_exact = False
 
     def _ensure_pywin32_ready(self):
         """修复全新 Win10 上 pywin32 312 缺失 mfc140u.dll 导致 import win32ui 失败的问题"""
@@ -283,32 +289,32 @@ class WinWeChatBridge:
         return False
 
     def _is_duplicate(self, info):
-        now = time.time()
-        # 清理 120 秒前的去重记录
-        expired = [k for k, ts in self._seen_fingerprints.items() if now - ts > 120]
-        for k in expired:
-            self._seen_fingerprints.pop(k, None)
+        with self._dedup_lock:
+            now = time.time()
+            # 清理 120 秒前的去重记录
+            expired = [k for k, ts in self._seen_fingerprints.items() if now - ts > 120]
+            for k in expired:
+                self._seen_fingerprints.pop(k, None)
 
-        fp = (
-            f"id:{info['msg_id']}"
-            if info["msg_id"]
-            else f"{info['chat_name']}|{info['sender']}|{info['content']}"
-        )
-        if fp in self._seen_fingerprints:
-            return True
-        self._seen_fingerprints[fp] = now
-        if len(self._seen_fingerprints) > 1000:
-            self._seen_fingerprints.popitem(last=False)
-        return False
+            fp = (
+                f"id:{info['msg_id']}"
+                if info["msg_id"]
+                else f"{info['chat_name']}|{info['sender']}|{info['content']}"
+            )
+            if fp in self._seen_fingerprints:
+                return True
+            self._seen_fingerprints[fp] = now
+            if len(self._seen_fingerprints) > 1000:
+                self._seen_fingerprints.popitem(last=False)
+            return False
 
     def _send_reply(self, chat_obj, chat_name, reply_text):
         chunks = split_long_text(reply_text, 2000)
         ok_all = True
+        min_gap = min(0.8, max(0.25, float(self.cfg.get("min_send_interval_sec", 0.5))))
         with self._send_lock:
             for chunk in chunks:
-                wait = float(self.cfg.get("min_send_interval_sec", 1.2)) - (
-                    time.time() - self._last_sent_at
-                )
+                wait = min_gap - (time.time() - self._last_sent_at)
                 if wait > 0:
                     time.sleep(wait)
                 self._recent_replies.append(chunk.strip())
@@ -316,6 +322,8 @@ class WinWeChatBridge:
                 try:
                     if chat_obj is not None and hasattr(chat_obj, "SendMsg"):
                         res = chat_obj.SendMsg(chunk)
+                    elif self._send_supports_exact:
+                        res = self.wx.SendMsg(chunk, who=chat_name, exact=True)
                     else:
                         res = self.wx.SendMsg(chunk, who=chat_name)
                 except TypeError:
@@ -354,6 +362,7 @@ class WinWeChatBridge:
         return target
 
     def handle_incoming(self, msg, chat_obj=None, chat_name_hint=""):
+        t0 = time.time()
         chat_name = chat_name_hint or str(getattr(chat_obj, "who", "") or "").strip()
         info = self._extract_msg_fields(msg, fallback_chat=chat_name)
         if self._is_ignored_message(info):
@@ -363,7 +372,7 @@ class WinWeChatBridge:
 
         is_group = info["chat_name"] not in self.private_set
         preview = info["content"].replace("\n", " / ")[:60]
-        print(f"[收到] [{info['chat_name']}] {info['sender'] or '未知'}: {preview}")
+        print(f"[收到] [{info['chat_name']}] {info['sender'] or '未知'}: {preview}", flush=True)
 
         payload = {
             "chatId": info["chat_name"],
@@ -374,20 +383,32 @@ class WinWeChatBridge:
             "isGroup": is_group,
             "botName": self.bot_name,
         }
-        try:
-            resp = post_json(
-                f"{self.cfg['nas_url']}/api/bridge/message",
-                payload,
-                token=self.cfg.get("console_token", ""),
-                timeout=45,
-            )
-            reply = str(resp.get("reply") or "").strip()
-            if reply:
-                ok = self._send_reply(chat_obj, info["chat_name"], reply)
-                if ok:
-                    print(f"[回复] [{info['chat_name']}] 已发送 ({len(reply)} 字)")
-        except Exception as exc:
-            print(f"[错误] 转发消息到 NAS 失败: {exc}")
+
+        def _worker():
+            try:
+                t_nas0 = time.time()
+                resp = post_json(
+                    f"{self.cfg['nas_url']}/api/bridge/message",
+                    payload,
+                    token=self.cfg.get("console_token", ""),
+                    timeout=45,
+                )
+                nas_ms = int((time.time() - t_nas0) * 1000)
+                reply = str(resp.get("reply") or "").strip()
+                if reply:
+                    t_send0 = time.time()
+                    ok = self._send_reply(chat_obj, info["chat_name"], reply)
+                    send_ms = int((time.time() - t_send0) * 1000)
+                    total_ms = int((time.time() - t0) * 1000)
+                    if ok:
+                        print(
+                            f"[回复] [{info['chat_name']}] 已发送 ({len(reply)}字 | NAS={nas_ms}ms, 发信={send_ms}ms, 总计={total_ms}ms)",
+                            flush=True,
+                        )
+            except Exception as exc:
+                print(f"[错误] 转发消息到 NAS 失败: {exc}", flush=True)
+
+        self._executor.submit(_worker)
 
     def _heartbeat_loop(self):
         host = socket.gethostname()
@@ -414,9 +435,9 @@ class WinWeChatBridge:
             print("[错误] bridge_config.json 中 listen_chats 不能为空，请至少填写一个群名。")
             sys.exit(1)
 
-        # 先检查 NAS 连通性
+        # 先检查 NAS 连通性（显式绕过系统代理直连局域网）
         try:
-            with urllib.request.urlopen(f"{self.cfg['nas_url']}/health", timeout=8) as r:
+            with _DIRECT_OPENER.open(f"{self.cfg['nas_url']}/health", timeout=8) as r:
                 h = json.loads(r.read().decode("utf-8", errors="replace"))
             print(f"[NAS] 连接正常: {self.cfg['nas_url']} (当前在库 {h.get('totalCards', 0)} 张)")
         except Exception as exc:
@@ -429,15 +450,32 @@ class WinWeChatBridge:
         self._detect_bot_name()
         print(f"[微信] 已连接小号: {self.bot_name or '(未自动识别昵称，请确认群内 @ 触发)'}")
 
+        # 探测 SendMsg 是否支持 exact 参数，并尽可能调低驱动内部监听扫描间隔
+        try:
+            send_sig = inspect.signature(self.wx.SendMsg)
+            self._send_supports_exact = "exact" in send_sig.parameters
+        except Exception:
+            self._send_supports_exact = False
+        fast_interval = min(0.4, max(0.2, float(self.cfg.get("poll_interval_sec", 0.3))))
+        for attr_name in ("_listener_interval", "listener_interval", "poll_interval", "_poll_interval", "listen_interval"):
+            cur_val = getattr(self.wx, attr_name, None)
+            if isinstance(cur_val, (int, float)) and cur_val > fast_interval:
+                try:
+                    setattr(self.wx, attr_name, fast_interval)
+                    print(f"[提速] 已将驱动监听间隔 {attr_name} 调整为 {fast_interval}s", flush=True)
+                except Exception:
+                    pass
+
         # 启动后台心跳线程
         t = threading.Thread(target=self._heartbeat_loop, daemon=True)
         t.start()
 
         sig = inspect.signature(self.wx.AddListenChat)
         has_callback = "callback" in sig.parameters
+        has_interval = "interval" in sig.parameters
 
         if has_callback:
-            print(f"[模式] 使用 {self.lib_name} 回调监听模式")
+            print(f"[模式] 使用 {self.lib_name} 回调监听模式（极速异步响应）")
 
             def _make_cb(target_name):
                 def _cb(msg, chat):
@@ -450,12 +488,22 @@ class WinWeChatBridge:
             for raw_target in self.all_targets:
                 target = self._resolve_target_name(raw_target)
                 print(f"[监听] 正在绑定聊天窗口: {target}", flush=True)
-                res = self.wx.AddListenChat(target, _make_cb(target))
+                if has_interval:
+                    res = self.wx.AddListenChat(target, _make_cb(target), interval=fast_interval)
+                else:
+                    res = self.wx.AddListenChat(target, _make_cb(target))
                 if res is not None and hasattr(res, "success") and not bool(res):
                     print(f"[提示] 当前本地库暂未同步会话「{target}」: {getattr(res, 'message', res)}", flush=True)
                     missing_targets.append(target)
                 else:
                     bound_targets.append(target)
+
+            # 若只监听单群且驱动支持 ChatWith，预先切到目标群窗口减少首次发信切窗耗时
+            if len(bound_targets) == 1 and hasattr(self.wx, "ChatWith"):
+                try:
+                    self.wx.ChatWith(bound_targets[0])
+                except Exception:
+                    pass
 
             # 若新装 PC 微信尚未同步到目标群，使用 wechatauto 全局自动发现模式按目标群名过滤，收到群首条消息即可自动响应无需重启
             if missing_targets and hasattr(self.wx, "AddListenAll"):
@@ -534,7 +582,7 @@ class WinWeChatBridge:
             print("  群内请 @机器人 后发送: 入库 / 出库 / 查询 / 查价 / 统计")
             print("==========================================")
 
-            poll_sec = max(0.4, float(self.cfg.get("poll_interval_sec", 0.8)))
+            poll_sec = min(0.5, max(0.2, float(self.cfg.get("poll_interval_sec", 0.3))))
             while not self._stop_event.is_set():
                 try:
                     msgs_map = self.wx.GetListenMessage() or {}
@@ -558,6 +606,7 @@ def main():
         print("\n[退出] 正在关闭桥接服务...")
     finally:
         bridge._stop_event.set()
+        bridge._executor.shutdown(wait=False)
         if bridge.wx is not None and hasattr(bridge.wx, "StopListening"):
             try:
                 bridge.wx.StopListening()

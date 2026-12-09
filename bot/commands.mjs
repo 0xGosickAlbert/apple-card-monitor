@@ -1536,7 +1536,7 @@ export class CommandEngine {
 
   async handleBitrefillBalance({ actor }) {
     if (!this.bitrefill || !this.bitrefill.isConfigured()) {
-      return "----Bitrefill 未配置------\n请在 .env 中配置 BITREFILL_API_KEY 后重启机器人。";
+      return "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
     }
     try {
       const bal = await this.bitrefill.getBalance();
@@ -1562,7 +1562,7 @@ export class CommandEngine {
 
   async handleBitrefillPrepare({ tokens, actor, chatId }) {
     if (!this.bitrefill || !this.bitrefill.isConfigured()) {
-      return "----Bitrefill 未配置------\n请在 .env 中配置 BITREFILL_API_KEY 后重启机器人。";
+      return "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
     }
 
     if (!tokens.length) {
@@ -1649,13 +1649,16 @@ export class CommandEngine {
 
       const denom = this.bitrefill.matchDenomination(product, faceValue);
 
-      // 预下单（auto_pay: false），绝不扣款，锁定实时报价与库存
-      const invoice = await this.bitrefill.createInvoice({
-        productId: product.id,
-        packageId: denom.packageId,
-        value: denom.packageId ? null : denom.value,
-        quantity,
-      });
+      // 预下单（auto_pay: false，不扣钱）与余额查询并发执行，节省一轮海外往返耗时
+      const [invoice, balanceInfo] = await Promise.all([
+        this.bitrefill.createInvoice({
+          productId: product.id,
+          packageId: denom.packageId,
+          value: denom.packageId ? null : denom.value,
+          quantity,
+        }),
+        this.bitrefill.getBalance({ maxAgeMs: 15000 }).catch(() => null),
+      ]);
 
       const payPrice = Number(invoice?.payment?.price ?? 0);
       const payCurrency = String(invoice?.payment?.currency || "USD").toUpperCase();
@@ -1675,16 +1678,8 @@ export class CommandEngine {
           SEP,
           `预估实付: ${formatPayAmount(payPrice, payCurrency)} (约 $${money(estUsd)})`,
           `当前上限: $${money(maxAmountUsd)} (已拦截，未扣款)`,
-          "如需放宽请修改 .env 中的 BITREFILL_MAX_AMOUNT_USD。",
+          "如需放宽请在后台「🛒 Bitrefill 采购」或 .env 调整上限。",
         ].join("\n");
-      }
-
-      // 附带查一下账户余额（失败不阻断预下单）
-      let balanceInfo = null;
-      try {
-        balanceInfo = await this.bitrefill.getBalance();
-      } catch {
-        balanceInfo = null;
       }
 
       const balanceLow =
@@ -1785,7 +1780,7 @@ export class CommandEngine {
 
   async handleBitrefillConfirm({ tokens, actor, chatId }) {
     if (!this.bitrefill || !this.bitrefill.isConfigured()) {
-      return "----Bitrefill 未配置------\n请在 .env 中配置 BITREFILL_API_KEY 后重启机器人。";
+      return "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
     }
     const idToken = String(tokens[0] || "").trim();
     if (!idToken) {
@@ -1806,9 +1801,10 @@ export class CommandEngine {
     }
 
     const orderRec = claim.order;
+    let paidInvoice = null;
 
     try {
-      await this.bitrefill.payInvoice(orderRec.invoice_id);
+      paidInvoice = await this.bitrefill.payInvoice(orderRec.invoice_id);
     } catch (err) {
       this.db.updateBitrefillOrderResult(orderRec.invoice_id, {
         status: "failed",
@@ -1824,14 +1820,15 @@ export class CommandEngine {
       ].join("\n");
     }
 
-    return this._syncAndFinalizeBitrefillOrder(orderRec, { actor, chatId });
+    return this._syncAndFinalizeBitrefillOrder(orderRec, { actor, chatId, initialInvoice: paidInvoice });
   }
 
-  async _syncAndFinalizeBitrefillOrder(orderRec, { actor, chatId }) {
+  async _syncAndFinalizeBitrefillOrder(orderRec, { actor, chatId, initialInvoice = null }) {
     try {
       const { invoice, cards } = await this.bitrefill.waitAndFetchOrders(orderRec.invoice_id, {
+        initialInvoice,
         maxAttempts: this.config.bitrefill?.pollAttempts || 15,
-        intervalMs: this.config.bitrefill?.pollIntervalMs || 1800,
+        intervalMs: this.config.bitrefill?.pollIntervalMs || 1200,
       });
 
       const invStatus = String(invoice?.status || "").toLowerCase();
