@@ -686,6 +686,96 @@ export class BitrefillClient {
   }
 
   /**
+   * 统计 Bitrefill 账号滚动 24 小时「单笔购买」限额（默认 25 笔/24h）及下一次恢复时间
+   * - 与官网 Account Limits 口径一致：统计过去 24h 内所有已发货(delivered)子订单（含网页购买、余额充值等）
+   * - extraDeliveredOrders：传入刚出卡的子单（按 orderId 去重），避免刚扣款后 /orders 索引短暂延迟漏算
+   */
+  async getDailyPurchaseQuota({
+    dailyLimit = 25,
+    extraDeliveredOrders = [],
+    nowMs = Date.now(),
+    pageSize = 50,
+    maxPages = 3,
+  } = {}) {
+    const limit = Math.max(1, Math.floor(Number(dailyLimit) || 25));
+    const windowMs = 24 * 60 * 60 * 1000;
+    const windowStart = nowMs - windowMs;
+    const futureToleranceMs = nowMs + 5 * 60 * 1000;
+
+    const seenIds = new Set();
+    const deliveredTimestamps = [];
+
+    const tryCollect = (orderId, status, timeVal) => {
+      if (String(status || "").toLowerCase() !== "delivered") return;
+      const ts = typeof timeVal === "number" ? timeVal : new Date(timeVal || 0).getTime();
+      if (!Number.isFinite(ts) || ts < windowStart || ts > futureToleranceMs) return;
+      const idKey = orderId ? String(orderId) : "";
+      if (idKey) {
+        if (seenIds.has(idKey)) return;
+        seenIds.add(idKey);
+      }
+      deliveredTimestamps.push(ts);
+    };
+
+    let start = 0;
+    const size = Math.max(10, Math.min(100, Math.floor(Number(pageSize) || 50)));
+    for (let page = 0; page < maxPages; page++) {
+      const res = await this._request(`/orders?start=${start}&limit=${size}`, {
+        method: "GET",
+        timeoutMs: Math.min(this.timeoutMs, 12000),
+      });
+      const items = Array.isArray(res?.data) ? res.data : [];
+      if (!items.length) break;
+
+      let oldestInPageMs = Infinity;
+      for (const o of items) {
+        const refTime = o?.delivered_time || o?.created_time;
+        const ts = new Date(refTime || 0).getTime();
+        if (Number.isFinite(ts) && ts < oldestInPageMs) {
+          oldestInPageMs = ts;
+        }
+        tryCollect(o?.id, o?.status, refTime);
+      }
+
+      if (items.length < size || oldestInPageMs < windowStart) {
+        break;
+      }
+      start += items.length;
+    }
+
+    if (Array.isArray(extraDeliveredOrders)) {
+      for (const eo of extraDeliveredOrders) {
+        if (!eo) continue;
+        tryCollect(
+          eo.orderId || eo.id,
+          eo.status || "delivered",
+          eo.deliveredTime || eo.delivered_time || eo.created_time || nowMs
+        );
+      }
+    }
+
+    deliveredTimestamps.sort((a, b) => a - b);
+    const used = deliveredTimestamps.length;
+    const remaining = Math.max(0, limit - used);
+
+    let nextRestoreAt = null;
+    let nextRestoreCount = 0;
+    if (deliveredTimestamps.length > 0) {
+      const oldestMs = deliveredTimestamps[0];
+      nextRestoreAt = new Date(oldestMs + windowMs).toISOString();
+      nextRestoreCount = deliveredTimestamps.filter((ts) => ts - oldestMs <= 60 * 1000).length;
+    }
+
+    return {
+      limit,
+      used,
+      remaining,
+      nextRestoreAt,
+      nextRestoreCount,
+    };
+  }
+
+  /**
    * 轮询发票直到终态并并发拉取全部子订单卡密
    * - 若 payInvoice 返回体已直接包含终态发票，跳过多余的 GET /invoices/{id}
    * - 轮询间隔采用前快后稳（400ms -> 700ms -> 1000ms）
@@ -737,6 +827,7 @@ export class BitrefillClient {
             pin: ri.pin || "",
             instructions: ri.instructions || "",
             expirationDate: ri.expiration_date || "",
+            deliveredTime: det?.delivered_time || det?.created_time || "",
             error: det?.error || "",
             refund: det?.refund || null,
           };

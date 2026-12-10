@@ -1684,8 +1684,9 @@ export class CommandEngine {
 
       const denom = this.bitrefill.matchDenomination(product, faceValue);
 
-      // 预下单（auto_pay: false，不扣钱）与 USD 余额查询并发执行，节省一轮海外往返耗时
-      const [invoice, balanceInfo] = await Promise.all([
+      // 预下单（auto_pay: false，不扣钱）、USD 余额查询与 24h 滚动限额查询三路并发执行，不增加额外耗时
+      const dailyLimit = this.config.bitrefill?.dailyLimit || 25;
+      const [invoice, balanceInfo, quotaInfo] = await Promise.all([
         this.bitrefill.createInvoice({
           productId: product.id,
           packageId: denom.packageId,
@@ -1694,6 +1695,9 @@ export class CommandEngine {
           balanceCurrency: "USD",
         }),
         this.bitrefill.getBalance({ maxAgeMs: 15000, preferredCurrency: "USD" }).catch(() => null),
+        typeof this.bitrefill.getDailyPurchaseQuota === "function"
+          ? this.bitrefill.getDailyPurchaseQuota({ dailyLimit }).catch(() => null)
+          : Promise.resolve(null),
       ]);
 
       const parsedPay = extractInvoicePayment(invoice);
@@ -1725,6 +1729,16 @@ export class CommandEngine {
         balanceInfo.currency === payCurrency &&
         Number.isFinite(payPrice) &&
         balanceInfo.balance < payPrice;
+
+      const quotaLow = Boolean(quotaInfo && quotaInfo.remaining < quantity);
+      const quotaRemainLine = quotaInfo
+        ? `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔${quotaLow ? " ⚠️限额不足" : ""}`
+        : "今日剩余限额: (获取失败)";
+      const quotaRestoreLine = quotaInfo
+        ? quotaInfo.nextRestoreAt
+          ? `下次恢复时间: ${formatShortTimeCN(quotaInfo.nextRestoreAt)} (+${quotaInfo.nextRestoreCount || 1}笔)`
+          : "下次恢复时间: 已满额"
+        : "下次恢复时间: (获取失败)";
 
       const ttlSec = this.config.bitrefill?.confirmTtlSec || 180;
       const orderIds = Array.isArray(invoice.orders) ? invoice.orders.map((o) => o.id) : [];
@@ -1759,6 +1773,8 @@ export class CommandEngine {
         balanceInfo
           ? `当前余额: ${formatPayAmount(balanceInfo.balance, balanceInfo.currency)}${balanceLow ? " ⚠️余额不足" : ""}`
           : "当前余额: (获取失败)",
+        quotaRemainLine,
+        quotaRestoreLine,
         `交付模式: ${record.auto_stock_in ? "买后自动入库" : "默认直发(不入库)"}`,
         note ? `采购备注: ${note}` : null,
         `账单ID: ${invoice.id}`,
@@ -1783,7 +1799,17 @@ export class CommandEngine {
     }
   }
 
-  _formatBitrefillCardsReply(record, cards, { stockOrderNo = "", header = "----Bitrefill 采购成功------" } = {}) {
+  _formatBitrefillCardsReply(
+    record,
+    cards,
+    {
+      stockOrderNo = "",
+      header = "----Bitrefill 采购成功------",
+      balanceInfo = null,
+      quotaInfo = null,
+      showPostStats = false,
+    } = {}
+  ) {
     const delivered = cards.filter((c) => c.status === "delivered");
     const failed = cards.filter((c) => c.status !== "delivered");
 
@@ -1813,7 +1839,29 @@ export class CommandEngine {
 
     lines.push(
       SEP,
-      `实付金额: ${record.is_test ? "0 (免费测试卡)" : `${formatPayAmount(record.pay_price, record.pay_currency)}${record.pay_price_cny !== null && record.pay_price_cny !== undefined ? ` (约 ¥${money(record.pay_price_cny)})` : ""}`}`,
+      `实付金额: ${record.is_test ? "0 (免费测试卡)" : `${formatPayAmount(record.pay_price, record.pay_currency)}${record.pay_price_cny !== null && record.pay_price_cny !== undefined ? ` (约 ¥${money(record.pay_price_cny)})` : ""}`}`
+    );
+
+    if (showPostStats) {
+      if (balanceInfo) {
+        const { estCny: balCny } = this._estimateUsdAndCny({
+          payPrice: balanceInfo.balance,
+          payCurrency: balanceInfo.currency,
+        });
+        lines.push(
+          `剩余余额: ${formatPayAmount(balanceInfo.balance, balanceInfo.currency)}${balCny !== null ? ` (约 ¥${money(balCny)})` : ""}`
+        );
+      } else {
+        lines.push("剩余余额: (获取失败)");
+      }
+      lines.push(
+        quotaInfo
+          ? `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔`
+          : "今日剩余限额: (获取失败)"
+      );
+    }
+
+    lines.push(
       `交付模式: ${record.auto_stock_in ? (stockOrderNo ? `已自动入库 (${stockOrderNo})` : "自动入库") : "直发(未入库,已记采购台账)"}`,
       `账单ID: ${record.invoice_id}`,
       `操作人: ${record.actor || "-"}`
@@ -1956,9 +2004,33 @@ export class CommandEngine {
             ? "----Bitrefill 部分出卡------"
             : "----Bitrefill 发货失败------";
 
+      // 采购成功/部分出卡后并发刷新最新实时余额（跳过缓存）与最新 24h 剩余限额（自动并入刚出卡子单防延迟）
+      const showPostStats = finalStatus === "complete" || finalStatus === "partial";
+      let postBalanceInfo = null;
+      let postQuotaInfo = null;
+      if (showPostStats && this.bitrefill) {
+        const dailyLimit = this.config.bitrefill?.dailyLimit || 25;
+        [postBalanceInfo, postQuotaInfo] = await Promise.all([
+          typeof this.bitrefill.getBalance === "function"
+            ? this.bitrefill.getBalance({ maxAgeMs: 0, preferredCurrency: "USD" }).catch(() => null)
+            : Promise.resolve(null),
+          typeof this.bitrefill.getDailyPurchaseQuota === "function"
+            ? this.bitrefill
+                .getDailyPurchaseQuota({
+                  dailyLimit,
+                  extraDeliveredOrders: delivered,
+                })
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
+      }
+
       const mainText = this._formatBitrefillCardsReply(updated || orderRec, cards, {
         stockOrderNo,
         header,
+        balanceInfo: postBalanceInfo,
+        quotaInfo: postQuotaInfo,
+        showPostStats,
       });
       const pureCodes = delivered.map((c) => c.code || c.link).filter(Boolean);
       if (pureCodes.length > 0) {

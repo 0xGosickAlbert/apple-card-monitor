@@ -1000,6 +1000,143 @@ async function runTests() {
       assert.equal(doneEx.replies[1], "XY54ZT4JQFP6VJL4");
     });
 
+    await test("16. Bitrefill 24h 滚动限额算法 + 确认单(剩余限额/下次恢复时间) + 成功单(剩余余额/剩余限额)", async () => {
+      const { BitrefillClient } = await import("./bitrefill-client.mjs");
+      const bf = new BitrefillClient({ apiKey: "dummy_test_key" });
+
+      // 模拟当前时间 2026-12-10 20:17:00 (+08:00)
+      const nowMs = new Date("2026-12-10T20:17:00+08:00").getTime();
+      bf._request = async () => ({
+        data: [
+          // 24h 内已发货订单（同分钟 2 笔最新 + 最早 1 笔在 12-09 22:57:37）
+          { id: "o_new1", status: "delivered", created_time: "2026-12-10T12:19:36+08:00", delivered_time: "2026-12-10T12:20:28+08:00" },
+          // 未支付 created 订单（不应计入限额）
+          { id: "o_unpaid", status: "created", created_time: "2026-12-10T12:09:48+08:00" },
+          // 窗口内最早两笔（间隔 20 秒，属于同一分钟恢复批次）
+          { id: "o_old2", status: "delivered", created_time: "2026-12-09T22:57:10+08:00", delivered_time: "2026-12-09T22:57:50+08:00" },
+          { id: "o_old1", status: "delivered", created_time: "2026-12-09T22:56:57+08:00", delivered_time: "2026-12-09T22:57:37+08:00" },
+          // 超过 24h 的历史订单（不应计入限额）
+          { id: "o_expired", status: "delivered", created_time: "2026-12-09T13:35:34+08:00", delivered_time: "2026-12-09T13:36:06+08:00" },
+        ],
+      });
+
+      // 基础 24h 窗口统计（3 笔已用，剩余 22/25，下次恢复 12-10 22:57 (+2笔)）
+      const q1 = await bf.getDailyPurchaseQuota({ dailyLimit: 25, nowMs });
+      assert.equal(q1.used, 3);
+      assert.equal(q1.remaining, 22);
+      assert.equal(q1.nextRestoreCount, 2);
+      assert.equal(new Date(q1.nextRestoreAt).getTime(), new Date("2026-12-10T22:57:37+08:00").getTime());
+
+      // 去重合并刚出卡子单：重复 id(o_new1) 不重复计数，新 id(o_just_paid) 自动扣减 1 笔
+      const q2 = await bf.getDailyPurchaseQuota({
+        dailyLimit: 25,
+        nowMs,
+        extraDeliveredOrders: [
+          { orderId: "o_new1", status: "delivered", deliveredTime: "2026-12-10T12:20:28+08:00" },
+          { orderId: "o_just_paid", status: "delivered", deliveredTime: nowMs },
+        ],
+      });
+      assert.equal(q2.used, 4);
+      assert.equal(q2.remaining, 21);
+
+      // 端到端验证：采购确认单包含「今日剩余限额」「下次恢复时间」，采购成功单包含「剩余余额」「今日剩余限额」
+      let curBal = 198.5;
+      let curQuotaRemain = 16;
+      const mockQuotaBf = {
+        isConfigured: () => true,
+        getAuthMode: () => "personal_bearer",
+        getBalance: async () => ({ balance: curBal, currency: "USD" }),
+        getDailyPurchaseQuota: async ({ extraDeliveredOrders = [] } = {}) => ({
+          limit: 25,
+          used: 25 - curQuotaRemain + (extraDeliveredOrders.length ? 0 : 0),
+          remaining: curQuotaRemain,
+          nextRestoreAt: "2026-12-10T14:57:37.000Z", // 北京时间 12-10 22:57
+          nextRestoreCount: 1,
+        }),
+        resolveProduct: async () => ({
+          id: "apple-united-kingdom",
+          name: "Apple United Kingdom",
+          country: "GB",
+          currency: "GBP",
+          inStock: true,
+          packages: [{ id: "apple-united-kingdom<&>20", value: "20" }],
+          range: null,
+        }),
+        matchDenomination: () => ({ mode: "package", packageId: "apple-united-kingdom<&>20", value: 20 }),
+        createInvoice: async () => ({
+          id: "inv_quota_001",
+          status: "unpaid",
+          payment: { method: "balance", currency: "USD", price: 26.62, price_usd: 26.62 },
+          orders: [{ id: "ord_quota_001", status: "created" }],
+        }),
+        payInvoice: async () => {
+          curBal = 171.88;
+          curQuotaRemain = 15;
+          return {
+            id: "inv_quota_001",
+            status: "complete",
+            orders: [{ id: "ord_quota_001", status: "delivered" }],
+          };
+        },
+        waitAndFetchOrders: async () => ({
+          invoice: { id: "inv_quota_001", status: "complete" },
+          cards: [
+            {
+              orderId: "ord_quota_001",
+              status: "delivered",
+              code: "UK20-QUOTA-TEST-CODE",
+              link: "",
+              pin: "",
+              instructions: "",
+              deliveredTime: new Date().toISOString(),
+              error: "",
+            },
+          ],
+        }),
+      };
+
+      const quotaEngine = new CommandEngine({
+        db,
+        monitorStore,
+        bitrefillClient: mockQuotaBf,
+        config: {
+          ...config,
+          bitrefill: {
+            buyAdmins: ["Guldan-Warlock"],
+            buyAllowedGroups: ["Card库存管理"],
+            buyGroupOnly: true,
+            maxQty: 5,
+            maxAmountUsd: 200,
+            dailyLimit: 25,
+            confirmTtlSec: 180,
+          },
+        },
+      });
+
+      const prepRes = await quotaEngine.handleMessageEx({
+        text: "@小六机器人 采购 GB 20",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(prepRes.replies[0], /----Bitrefill 采购确认单------/);
+      assert.match(prepRes.replies[0], /当前余额: 198\.50 USD/);
+      assert.match(prepRes.replies[0], /今日剩余限额: 16\/25 笔/);
+      assert.match(prepRes.replies[0], /下次恢复时间: 12-10 22:57 \(\+1笔\)/);
+
+      const doneRes = await quotaEngine.handleMessageEx({
+        text: `@小六机器人 ${prepRes.replies[1]}`,
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(doneRes.replies[0], /----Bitrefill 采购成功------/);
+      assert.match(doneRes.replies[0], /实付金额: 26\.62 USD/);
+      assert.match(doneRes.replies[0], /剩余余额: 171\.88 USD \(约 ¥[\d.]+\)/);
+      assert.match(doneRes.replies[0], /今日剩余限额: 15\/25 笔/);
+      assert.equal(doneRes.replies[1], "UK20-QUOTA-TEST-CODE");
+    });
+
     console.log(`\n🎉 全部 ${passed} 项端到端自测通过！`);
   } finally {
     db.close();

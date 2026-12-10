@@ -93,6 +93,7 @@ export async function loadBotConfig(overrides = {}) {
       buyGroupOnly: parseBool(env.BITREFILL_BUY_GROUP_ONLY, true),
       maxQty: Math.max(1, Math.min(20, Math.floor(parseNumber(env.BITREFILL_MAX_QTY, 5)))),
       maxAmountUsd: Math.max(1, parseNumber(env.BITREFILL_MAX_AMOUNT_USD, 200)),
+      dailyLimit: Math.max(1, Math.min(500, Math.floor(parseNumber(env.BITREFILL_DAILY_LIMIT, 25)))),
       confirmTtlSec: Math.max(30, Math.min(600, Math.floor(parseNumber(env.BITREFILL_CONFIRM_TTL_SEC, 180)))),
       pollAttempts: Math.max(3, Math.min(30, Math.floor(parseNumber(env.BITREFILL_POLL_ATTEMPTS, 15)))),
       pollIntervalMs: Math.max(500, Math.min(5000, Math.floor(parseNumber(env.BITREFILL_POLL_INTERVAL_MS, 1800)))),
