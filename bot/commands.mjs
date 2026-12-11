@@ -126,10 +126,10 @@ function tokenizeCommandLine(firstLine) {
   for (let i = 0; i < rawParts.length; i++) {
     const tk = rawParts[i];
 
-    // 首 token 连写指令+国家，例如 "入库AT" / "出库GB" / "查询AT" / "查价IE" / "采购AT10"
+    // 首 token 连写指令+国家，例如 "入库AT" / "出库GB" / "查询AT" / "查价IE" / "采购AT10" / "采购-2GB20"
     if (i === 0) {
       const cmdGlue = tk.match(
-        /^(入库|加卡|录卡|进货|出库|提取|取卡|发卡|提卡|查询|库存|查库存|查价|报价|统计|查单|退回|作废|采购|买卡|代买|买)([A-Za-z]{2,}(?:\d+(?:\.\d+)?)?)$/u
+        /^(入库|加卡|录卡|进货|出库|提取|取卡|发卡|提卡|查询|库存|查库存|查价|报价|统计|查单|退回|作废|采购-[12]|买卡-[12]|代买-[12]|买-[12]|采购|买卡|代买|买)([A-Za-z]{2,}(?:\d+(?:\.\d+)?)?)$/u
       );
       if (cmdGlue) {
         out.push(cmdGlue[1]);
@@ -251,7 +251,9 @@ function buildHelpText(defaultMargin, feePct) {
     "规则 / 流水 [10] / 群ID",
     SEP,
     "Bitrefill 采购 (仅指定群内店主 @机器人 可用):",
-    "  余额  |  采购 AT 10 [数量] [入库]",
+    "  余额 / 余额-1 / 余额-2",
+    "  采购-1 AT 10 [数量] [入库]  (账号1，可简写「采购」)",
+    "  采购-2 GB 20 [数量] [入库]  (账号2)",
     "  采购 测试 10  (免费测试卡演练)",
     "  确认 <4位码>  |  取消 <4位码>  |  查买 [单号]",
     SEP,
@@ -357,12 +359,44 @@ function formatQuoteReply(q, skuStats, actor) {
 }
 
 export class CommandEngine {
-  constructor({ db, monitorStore, config, bitrefillClient = null }) {
+  constructor({ db, monitorStore, config, bitrefillClient = null, bitrefillClients = null }) {
     this.db = db;
     this.monitorStore = monitorStore;
     this.config = config;
-    this.bitrefill = bitrefillClient;
+    this.bitrefillClients = {
+      1: bitrefillClients?.[1] || bitrefillClient || null,
+      2: bitrefillClients?.[2] || null,
+    };
+    this.bitrefill = this.bitrefillClients[1];
     this.defaultBrand = config.defaultBrand || "apple";
+  }
+
+  _getBitrefillClient(account = 1) {
+    const acc = Number(account) === 2 ? 2 : 1;
+    return this.bitrefillClients?.[acc] || (acc === 1 ? this.bitrefill : null);
+  }
+
+  _hasSecondBitrefillAccount() {
+    const c2 = this._getBitrefillClient(2);
+    return Boolean(c2 && typeof c2.isConfigured === "function" && c2.isConfigured());
+  }
+
+  _getAccountDailyLimit(account = 1) {
+    return Number(account) === 2
+      ? this.config.bitrefill?.dailyLimit2 || 15
+      : this.config.bitrefill?.dailyLimit || 25;
+  }
+
+  _getUkDailyLimit() {
+    return this.config.bitrefill?.ukDailyLimit || 5;
+  }
+
+  _isUkAppleItem(brand, country, isTest = false) {
+    return (
+      !isTest &&
+      String(brand || "").toLowerCase() === "apple" &&
+      String(country || "").toUpperCase() === "GB"
+    );
   }
 
   /**
@@ -553,20 +587,25 @@ export class CommandEngine {
       return this.handleTodoAdd({ content, actor, chatId });
     }
 
-    // ==================== Bitrefill 采购指令（三重安全门禁） ====================
-    if (["余额", "查余额", "bf余额", "bitrefill余额"].includes(cmd)) {
+    // ==================== Bitrefill 采购指令（三重安全门禁，支持双账号 采购-1 / 采购-2 / 余额-1 / 余额-2） ====================
+    const balMatch = cmd.match(/^(余额|查余额|bf余额|bitrefill余额)(?:-([12]))?$/u);
+    if (balMatch) {
       const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
       if (!gate.ok) return gate.reply;
-      return this.handleBitrefillBalance({ actor });
+      const acc = balMatch[2] ? Number(balMatch[2]) : null;
+      return this.handleBitrefillBalance({ actor, account: acc });
     }
 
-    if (["采购", "买", "买卡", "代买", "bf买"].includes(cmd)) {
+    const buyMatch = cmd.match(/^(采购|买|买卡|代买|bf买)(?:-([12]))?$/u);
+    if (buyMatch) {
       const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
       if (!gate.ok) return gate.reply;
+      const acc = buyMatch[2] ? Number(buyMatch[2]) : 1;
       return this.handleBitrefillPrepare({
         tokens: tokens.slice(1),
         actor,
         chatId,
+        account: acc,
       });
     }
 
@@ -1557,12 +1596,32 @@ export class CommandEngine {
     return { estUsd, estCny, cnyRate };
   }
 
-  async handleBitrefillBalance({ actor }) {
-    if (!this.bitrefill || !this.bitrefill.isConfigured()) {
-      return "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
+  async handleBitrefillBalance({ actor, account = null }) {
+    const accNo = account ? (Number(account) === 2 ? 2 : 1) : 1;
+    const client = this._getBitrefillClient(accNo);
+    if (!client || !client.isConfigured()) {
+      return accNo === 2
+        ? "----Bitrefill 账号2 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存账号2 API Key（或在 .env 中配置 BITREFILL_API_KEY_2）。"
+        : "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
     }
     try {
-      const bal = await this.bitrefill.getBalance({ preferredCurrency: "USD" });
+      const dailyLimit = this._getAccountDailyLimit(accNo);
+      const showAcc2Summary = account === null && this._hasSecondBitrefillAccount();
+      const client2 = showAcc2Summary ? this._getBitrefillClient(2) : null;
+
+      const [bal, quota, bal2, quota2] = await Promise.all([
+        client.getBalance({ preferredCurrency: "USD" }),
+        typeof client.getDailyPurchaseQuota === "function"
+          ? client.getDailyPurchaseQuota({ dailyLimit }).catch(() => null)
+          : Promise.resolve(null),
+        client2 ? client2.getBalance({ preferredCurrency: "USD" }).catch(() => null) : Promise.resolve(null),
+        client2 && typeof client2.getDailyPurchaseQuota === "function"
+          ? client2
+              .getDailyPurchaseQuota({ dailyLimit: this._getAccountDailyLimit(2) })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
       const { estCny } = this._estimateUsdAndCny({
         payPrice: bal.balance,
         payCurrency: bal.currency,
@@ -1577,15 +1636,40 @@ export class CommandEngine {
         Number(bal.primaryBalance || 0) === 0
           ? `提示: Bitrefill 账号当前主币种为 ${bal.primaryCurrency}，如扣款报余额不足请在官网 Account→Balance 切为 USD`
           : null;
+
+      let acc2Lines = [];
+      if (showAcc2Summary) {
+        const cny2 = bal2
+          ? this._estimateUsdAndCny({ payPrice: bal2.balance, payCurrency: bal2.currency }).estCny
+          : null;
+        acc2Lines = [
+          SEP,
+          `账号2余额: ${bal2 ? `${formatPayAmount(bal2.balance, bal2.currency)}${cny2 !== null ? ` (约 ¥${money(cny2)})` : ""}` : "(获取失败)"}`,
+          quota2
+            ? `账号2今日限额: ${quota2.remaining}/${quota2.limit} 笔${quota2.nextRestoreAt ? ` (下次恢复 ${formatShortTimeCN(quota2.nextRestoreAt)})` : " (已满额)"}`
+            : null,
+        ].filter(Boolean);
+      }
+
+      const title =
+        account === 2
+          ? "----Bitrefill 账户余额 (账号2)------"
+          : account === 1
+            ? "----Bitrefill 账户余额 (账号1)------"
+            : "----Bitrefill 账户余额------";
       const lines = [
-        "----Bitrefill 账户余额------",
+        title,
         `#${formatPayAmount(bal.balance, bal.currency)}${estCny !== null ? ` (约 ¥${money(estCny)})` : ""}`,
         SEP,
+        quota
+          ? `今日剩余限额: ${quota.remaining}/${quota.limit} 笔${quota.nextRestoreAt ? ` (下次恢复 ${formatShortTimeCN(quota.nextRestoreAt)})` : " (已满额)"}`
+          : null,
         otherText ? `其他子账户: ${otherText}` : null,
-        `接口模式: ${this.bitrefill.getAuthMode() === "business_basic" ? "Business API" : "Personal API"}`,
+        `接口模式: ${client.getAuthMode() === "business_basic" ? "Business API" : "Personal API"}`,
         `单笔限额: 最多 ${this.config.bitrefill?.maxQty || 5} 张 / $${this.config.bitrefill?.maxAmountUsd || 200}`,
-        `独立代理: ${this.config.bitrefill?.proxy ? "已启用" : "直连"}`,
+        `独立代理: ${accNo === 2 ? (this.config.bitrefill?.proxy2 || this.config.bitrefill?.proxy ? "已启用" : "直连") : this.config.bitrefill?.proxy ? "已启用" : "直连"}`,
         primaryHint,
+        ...acc2Lines,
         SEP,
         `操作人: ${actor}`,
       ].filter(Boolean);
@@ -1595,9 +1679,15 @@ export class CommandEngine {
     }
   }
 
-  async handleBitrefillPrepare({ tokens, actor, chatId }) {
-    if (!this.bitrefill || !this.bitrefill.isConfigured()) {
-      return "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
+  async handleBitrefillPrepare({ tokens, actor, chatId, account = 1 }) {
+    const accNo = Number(account) === 2 ? 2 : 1;
+    const client = this._getBitrefillClient(accNo);
+    const accTag = accNo === 2 ? " (账号2)" : "";
+
+    if (!client || !client.isConfigured()) {
+      return accNo === 2
+        ? "----Bitrefill 账号2 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存账号2 API Key（或在 .env 中配置 BITREFILL_API_KEY_2）。"
+        : "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
     }
 
     if (!tokens.length) {
@@ -1605,8 +1695,9 @@ export class CommandEngine {
         "----采购格式说明------",
         "#默认 Apple 系列 · 默认直发(不入库)",
         SEP,
-        "格式: 采购 [品牌] <国家> <面值> [数量] [入库]",
-        "示例: 采购 AT 10",
+        "格式: 采购-1 / 采购-2 [品牌] <国家> <面值> [数量] [入库]",
+        "示例: 采购-1 AT 10  (账号1，可简写「采购 AT 10」)",
+        "示例: 采购-2 GB 20  (账号2)",
         "示例: 买 GB 20 2张",
         "示例: 采购 ps US 50",
         "示例: 采购 AT 10 入库 (买完顺便入库存)",
@@ -1677,28 +1768,106 @@ export class CommandEngine {
     }
 
     try {
-      const product = await this.bitrefill.resolveProduct({ brand, country, isTest });
+      const product = await client.resolveProduct({ brand, country, isTest });
       if (!product.inStock) {
-        return `----Bitrefill 当前缺货------\n${product.name} 目前无库存，请稍后再试。`;
+        return `----Bitrefill 当前缺货${accTag}------\n${product.name} 目前无库存，请稍后再试。`;
       }
 
-      const denom = this.bitrefill.matchDenomination(product, faceValue);
+      const denom = client.matchDenomination(product, faceValue);
+      const dailyLimit = this._getAccountDailyLimit(accNo);
+      const ukDailyLimit = this._getUkDailyLimit();
+      const isUkApple = this._isUkAppleItem(brand, product.country, isTest);
 
-      // 预下单（auto_pay: false，不扣钱）、USD 余额查询与 24h 滚动限额查询三路并发执行，不增加额外耗时
-      const dailyLimit = this.config.bitrefill?.dailyLimit || 25;
-      const [invoice, balanceInfo, quotaInfo] = await Promise.all([
-        this.bitrefill.createInvoice({
+      const otherAcc = accNo === 1 ? 2 : 1;
+      const otherClient = this._getBitrefillClient(otherAcc);
+      const canSwitchHint =
+        otherClient && typeof otherClient.isConfigured === "function" && otherClient.isConfigured()
+          ? `提示: 可改用「采购-${otherAcc} ${product.country} ${formatFaceValue(faceValue)}${quantity > 1 ? ` ${quantity}` : ""}」切换账号${otherAcc}`
+          : null;
+
+      let invoice = null;
+      let balanceInfo = null;
+      let quotaInfo = null;
+
+      const fetchQuota = () =>
+        typeof client.getDailyPurchaseQuota === "function"
+          ? client
+              .getDailyPurchaseQuota({
+                dailyLimit,
+                productId: isUkApple ? product.id : "",
+                productDailyLimit: isUkApple ? ukDailyLimit : 0,
+              })
+              .catch(() => null)
+          : Promise.resolve(null);
+
+      // 英国区 Apple 先查 24h 专项限额(5张)与总限额(25/15张)：超限时直接拦截并给出恢复时间，不触发 Bitrefill 报错
+      if (isUkApple) {
+        [balanceInfo, quotaInfo] = await Promise.all([
+          client.getBalance({ maxAgeMs: 15000, preferredCurrency: "USD" }).catch(() => null),
+          fetchQuota(),
+        ]);
+
+        const ukQuota = quotaInfo?.productQuota || null;
+        if (ukQuota && ukQuota.remaining < quantity) {
+          return [
+            `----英国区今日限额不足${accTag}------`,
+            `#${product.name} ${formatFaceValue(faceValue)} ${product.currency} × ${quantity}张`,
+            SEP,
+            `英国区今日剩余: ${ukQuota.remaining}/${ukQuota.limit} 张 (本单需 ${quantity} 张)`,
+            ukQuota.nextRestoreAt
+              ? `英国区下次恢复: ${formatShortTimeCN(ukQuota.nextRestoreAt)} (+${ukQuota.nextRestoreCount || 1}张)`
+              : "英国区下次恢复: 已满额",
+            `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔`,
+            quotaInfo.nextRestoreAt
+              ? `下次恢复时间: ${formatShortTimeCN(quotaInfo.nextRestoreAt)} (+${quotaInfo.nextRestoreCount || 1}笔)`
+              : "下次恢复时间: 已满额",
+            canSwitchHint,
+            SEP,
+            `操作人: ${actor}`,
+          ]
+            .filter(Boolean)
+            .join("\n");
+        }
+
+        if (quotaInfo && quotaInfo.remaining < quantity) {
+          return [
+            `----今日总限额不足${accTag}------`,
+            `#${product.name} ${formatFaceValue(faceValue)} ${product.currency} × ${quantity}张`,
+            SEP,
+            `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔 (本单需 ${quantity} 笔)`,
+            quotaInfo.nextRestoreAt
+              ? `下次恢复时间: ${formatShortTimeCN(quotaInfo.nextRestoreAt)} (+${quotaInfo.nextRestoreCount || 1}笔)`
+              : "下次恢复时间: 已满额",
+            ukQuota ? `英国区今日剩余: ${ukQuota.remaining}/${ukQuota.limit} 张` : null,
+            canSwitchHint,
+            SEP,
+            `操作人: ${actor}`,
+          ]
+            .filter(Boolean)
+            .join("\n");
+        }
+
+        invoice = await client.createInvoice({
           productId: product.id,
           packageId: denom.packageId,
           value: denom.packageId ? null : denom.value,
           quantity,
           balanceCurrency: "USD",
-        }),
-        this.bitrefill.getBalance({ maxAgeMs: 15000, preferredCurrency: "USD" }).catch(() => null),
-        typeof this.bitrefill.getDailyPurchaseQuota === "function"
-          ? this.bitrefill.getDailyPurchaseQuota({ dailyLimit }).catch(() => null)
-          : Promise.resolve(null),
-      ]);
+        });
+      } else {
+        // 非英国区：预下单（auto_pay: false，不扣钱）、USD 余额查询与 24h 滚动总限额三路并发，零额外耗时
+        [invoice, balanceInfo, quotaInfo] = await Promise.all([
+          client.createInvoice({
+            productId: product.id,
+            packageId: denom.packageId,
+            value: denom.packageId ? null : denom.value,
+            quantity,
+            balanceCurrency: "USD",
+          }),
+          client.getBalance({ maxAgeMs: 15000, preferredCurrency: "USD" }).catch(() => null),
+          fetchQuota(),
+        ]);
+      }
 
       const parsedPay = extractInvoicePayment(invoice);
       const payPrice = parsedPay.price;
@@ -1730,6 +1899,20 @@ export class CommandEngine {
         Number.isFinite(payPrice) &&
         balanceInfo.balance < payPrice;
 
+      const ukQuota = isUkApple ? quotaInfo?.productQuota || null : null;
+      const ukQuotaLines = isUkApple
+        ? [
+            ukQuota
+              ? `英国区今日剩余: ${ukQuota.remaining}/${ukQuota.limit} 张`
+              : "英国区今日剩余: (获取失败)",
+            ukQuota
+              ? ukQuota.nextRestoreAt
+                ? `英国区下次恢复: ${formatShortTimeCN(ukQuota.nextRestoreAt)} (+${ukQuota.nextRestoreCount || 1}张)`
+                : "英国区下次恢复: 已满额"
+              : "英国区下次恢复: (获取失败)",
+          ]
+        : [];
+
       const quotaLow = Boolean(quotaInfo && quotaInfo.remaining < quantity);
       const quotaRemainLine = quotaInfo
         ? `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔${quotaLow ? " ⚠️限额不足" : ""}`
@@ -1745,6 +1928,7 @@ export class CommandEngine {
 
       const record = this.db.createBitrefillOrder({
         invoiceId: invoice.id,
+        account: accNo,
         isTest,
         brand,
         country: product.country,
@@ -1764,15 +1948,20 @@ export class CommandEngine {
         ttlSec,
       });
 
+      const showAccLine = accNo === 2 || this._hasSecondBitrefillAccount();
       const ttlMin = Math.max(1, Math.round(ttlSec / 60));
       const lines = [
-        isTest ? "----Bitrefill 测试预下单------" : "----Bitrefill 采购确认单------",
+        isTest
+          ? `----Bitrefill 测试预下单${accTag}------`
+          : `----Bitrefill 采购确认单${accTag}------`,
         `#${product.name} ${formatFaceValue(faceValue)} ${product.currency} × ${quantity}张`,
         SEP,
+        showAccLine ? `采购账号: 账号${accNo} (24h限额${dailyLimit}笔)` : null,
         `实付金额: ${isTest ? "0 (免费测试卡)" : `${formatPayAmount(payPrice, payCurrency)}${estCny !== null ? ` (约 ¥${money(estCny)})` : ""}`}`,
         balanceInfo
           ? `当前余额: ${formatPayAmount(balanceInfo.balance, balanceInfo.currency)}${balanceLow ? " ⚠️余额不足" : ""}`
           : "当前余额: (获取失败)",
+        ...ukQuotaLines,
         quotaRemainLine,
         quotaRestoreLine,
         `交付模式: ${record.auto_stock_in ? "买后自动入库" : "默认直发(不入库)"}`,
@@ -1795,7 +1984,7 @@ export class CommandEngine {
         extras: [`确认 ${record.confirm_code}`],
       };
     } catch (err) {
-      return `----Bitrefill 预下单失败------\n${err.message}`;
+      return `----Bitrefill 预下单失败${accTag}------\n${err.message}`;
     }
   }
 
@@ -1854,6 +2043,15 @@ export class CommandEngine {
       } else {
         lines.push("剩余余额: (获取失败)");
       }
+      const isUkApple = this._isUkAppleItem(record.brand, record.country, record.is_test);
+      if (isUkApple) {
+        const ukQ = quotaInfo?.productQuota || null;
+        lines.push(
+          ukQ
+            ? `英国区今日剩余: ${ukQ.remaining}/${ukQ.limit} 张`
+            : "英国区今日剩余: (获取失败)"
+        );
+      }
       lines.push(
         quotaInfo
           ? `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔`
@@ -1861,6 +2059,10 @@ export class CommandEngine {
       );
     }
 
+    const accNo = Number(record.account || 1);
+    if (accNo === 2 || this._hasSecondBitrefillAccount()) {
+      lines.push(`采购账号: 账号${accNo}`);
+    }
     lines.push(
       `交付模式: ${record.auto_stock_in ? (stockOrderNo ? `已自动入库 (${stockOrderNo})` : "自动入库") : "直发(未入库,已记采购台账)"}`,
       `账单ID: ${record.invoice_id}`,
@@ -1871,12 +2073,19 @@ export class CommandEngine {
   }
 
   async handleBitrefillConfirm({ tokens, actor, chatId }) {
-    if (!this.bitrefill || !this.bitrefill.isConfigured()) {
-      return "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
-    }
     const idToken = String(tokens[0] || "").trim();
     if (!idToken) {
       return "----确认格式错误------\n请附带 4 位确认码，示例: 确认 4821";
+    }
+
+    // 先检查对应预下单记录所属账号的客户端是否就绪（不抢锁）
+    const previewOrder = this.db.getBitrefillOrder(idToken);
+    const previewAcc = Number(previewOrder?.account || 1);
+    const previewClient = this._getBitrefillClient(previewAcc);
+    if (!previewClient || !previewClient.isConfigured()) {
+      return previewAcc === 2
+        ? "----Bitrefill 账号2 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存账号2 API Key（或在 .env 中配置 BITREFILL_API_KEY_2）。"
+        : "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
     }
 
     // 原子抢占支付锁，杜绝并发/重复点击导致双扣款
@@ -1893,17 +2102,20 @@ export class CommandEngine {
     }
 
     const orderRec = claim.order;
+    const accNo = Number(orderRec.account || 1);
+    const client = this._getBitrefillClient(accNo);
+    const accTag = accNo === 2 ? " (账号2)" : "";
     let paidInvoice = null;
 
     try {
-      paidInvoice = await this.bitrefill.payInvoice(orderRec.invoice_id);
+      paidInvoice = await client.payInvoice(orderRec.invoice_id);
     } catch (err) {
       this.db.updateBitrefillOrderResult(orderRec.invoice_id, {
         status: "failed",
         errorMsg: err.message,
       });
       return [
-        "----Bitrefill 扣款失败------",
+        `----Bitrefill 扣款失败${accTag}------`,
         `#${orderRec.product_name || orderRec.product_id} ${formatFaceValue(orderRec.face_value)} ${orderRec.currency} × ${orderRec.quantity}张`,
         SEP,
         `失败原因: ${err.message}`,
@@ -1916,8 +2128,11 @@ export class CommandEngine {
   }
 
   async _syncAndFinalizeBitrefillOrder(orderRec, { actor, chatId, initialInvoice = null }) {
+    const accNo = Number(orderRec.account || 1);
+    const client = this._getBitrefillClient(accNo);
+    const accTag = accNo === 2 ? " (账号2)" : "";
     try {
-      const { invoice, cards } = await this.bitrefill.waitAndFetchOrders(orderRec.invoice_id, {
+      const { invoice, cards } = await client.waitAndFetchOrders(orderRec.invoice_id, {
         initialInvoice,
         maxAttempts: this.config.bitrefill?.pollAttempts || 15,
         intervalMs: this.config.bitrefill?.pollIntervalMs || 1200,
@@ -1941,7 +2156,7 @@ export class CommandEngine {
           completedAt: null,
         });
         return [
-          "----Bitrefill 发货处理中------",
+          `----Bitrefill 发货处理中${accTag}------`,
           `#${orderRec.product_name || orderRec.product_id} × ${orderRec.quantity}张`,
           SEP,
           "已完成扣款，Bitrefill 正在生成卡密。",
@@ -1998,27 +2213,34 @@ export class CommandEngine {
       const header =
         finalStatus === "complete"
           ? orderRec.is_test
-            ? "----Bitrefill 测试出卡成功------"
-            : "----Bitrefill 采购成功------"
+            ? `----Bitrefill 测试出卡成功${accTag}------`
+            : `----Bitrefill 采购成功${accTag}------`
           : finalStatus === "partial"
-            ? "----Bitrefill 部分出卡------"
-            : "----Bitrefill 发货失败------";
+            ? `----Bitrefill 部分出卡${accTag}------`
+            : `----Bitrefill 发货失败${accTag}------`;
 
       // 采购成功/部分出卡后并发刷新最新实时余额（跳过缓存）与最新 24h 剩余限额（自动并入刚出卡子单防延迟）
       const showPostStats = finalStatus === "complete" || finalStatus === "partial";
       let postBalanceInfo = null;
       let postQuotaInfo = null;
-      if (showPostStats && this.bitrefill) {
-        const dailyLimit = this.config.bitrefill?.dailyLimit || 25;
+      if (showPostStats && client) {
+        const dailyLimit = this._getAccountDailyLimit(accNo);
+        const isUkApple = this._isUkAppleItem(orderRec.brand, orderRec.country, orderRec.is_test);
+        const extraDelivered = delivered.map((c) => ({
+          ...c,
+          productId: c.productId || orderRec.product_id || "",
+        }));
         [postBalanceInfo, postQuotaInfo] = await Promise.all([
-          typeof this.bitrefill.getBalance === "function"
-            ? this.bitrefill.getBalance({ maxAgeMs: 0, preferredCurrency: "USD" }).catch(() => null)
+          typeof client.getBalance === "function"
+            ? client.getBalance({ maxAgeMs: 0, preferredCurrency: "USD" }).catch(() => null)
             : Promise.resolve(null),
-          typeof this.bitrefill.getDailyPurchaseQuota === "function"
-            ? this.bitrefill
+          typeof client.getDailyPurchaseQuota === "function"
+            ? client
                 .getDailyPurchaseQuota({
                   dailyLimit,
-                  extraDeliveredOrders: delivered,
+                  productId: isUkApple ? orderRec.product_id : "",
+                  productDailyLimit: isUkApple ? this._getUkDailyLimit() : 0,
+                  extraDeliveredOrders: extraDelivered,
                 })
                 .catch(() => null)
             : Promise.resolve(null),
@@ -2087,10 +2309,11 @@ export class CommandEngine {
       } else {
         for (const r of list) {
           const st = BITREFILL_STATUS_ZH[r.status] || r.status;
+          const accPrefix = Number(r.account) === 2 ? "[账2]" : "";
           const testTag = r.is_test ? "[测]" : "";
           const payStr = r.is_test ? "免费" : formatPayAmount(r.pay_price, r.pay_currency);
           lines.push(
-            `码${r.confirm_code} | ${st} | ${testTag}${r.country} ${formatFaceValue(r.face_value)}${r.currency}×${r.quantity} | ${payStr}`
+            `码${r.confirm_code} | ${st} | ${accPrefix}${testTag}${r.country} ${formatFaceValue(r.face_value)}${r.currency}×${r.quantity} | ${payStr}`
           );
         }
       }
@@ -2103,8 +2326,9 @@ export class CommandEngine {
       return `----未找到采购记录------\n未匹配到「${tokens[0]}」。`;
     }
 
-    // 若记录仍停留在 paying，自动向 Bitrefill 补拉最新发货结果和卡密
-    if (rec.status === "paying" && this.bitrefill && this.bitrefill.isConfigured()) {
+    // 若记录仍停留在 paying，自动向对应账号的 Bitrefill 补拉最新发货结果和卡密
+    const recClient = this._getBitrefillClient(rec.account || 1);
+    if (rec.status === "paying" && recClient && recClient.isConfigured()) {
       return this._syncAndFinalizeBitrefillOrder(rec, { actor, chatId: rec.chat_id });
     }
 

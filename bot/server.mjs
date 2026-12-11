@@ -281,16 +281,22 @@ function renderBitrefillConfigForm(cfg) {
   box.innerHTML =
     '<div class="box" style="margin-bottom:0;">' +
       '<div class="sec-title" style="margin:0 0 8px;">' +
-        '<span>⚙️ Bitrefill 快捷配置（免改 NAS .env，保存即热生效并持久化）</span>' +
-        '<span class="pill ' + (cfg.configured ? 'ok' : 'warn') + '">' + (cfg.configured ? '密钥已配 ' + esc(cfg.apiKeyMasked || '') : '未配密钥') + '</span>' +
+        '<span>⚙️ Bitrefill 双账号快捷配置（免改 NAS .env，保存即热生效并持久化）</span>' +
+        '<span style="display:flex;gap:6px;flex-wrap:wrap;">' +
+          '<span class="pill ' + (cfg.configured ? 'ok' : 'warn') + '">' + (cfg.configured ? '账号1 已配 ' + esc(cfg.apiKeyMasked || '') : '账号1 未配') + '</span>' +
+          '<span class="pill ' + (cfg.configured2 ? 'ok' : 'warn') + '">' + (cfg.configured2 ? '账号2 已配 ' + esc(cfg.apiKey2Masked || '') : '账号2 未配') + '</span>' +
+        '</span>' +
       '</div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
-        '<div><div class="sub">Bitrefill API Key（留空保持当前密钥不变）</div><input id="bfCfgKey" type="password" placeholder="' + (cfg.configured ? '已配置，如需更换请粘贴新 Key' : '粘贴 BITREFILL_API_KEY') + '" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
-        '<div><div class="sub">独立代理（仅 Bitrefill 走代理，不影响微信）</div><input id="bfCfgProxy" value="' + esc(cfg.proxy || '') + '" placeholder="如 http://mihomo:7890（留空直连）" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">账号1 API Key（采购 / 采购-1，留空不变）</div><input id="bfCfgKey" type="password" placeholder="' + (cfg.configured ? '已配置，如需更换请粘贴新 Key' : '粘贴 BITREFILL_API_KEY') + '" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">账号2 API Key（采购-2，留空不变）</div><input id="bfCfgKey2" type="password" placeholder="' + (cfg.configured2 ? '已配置，如需更换请粘贴新 Key' : '粘贴 BITREFILL_API_KEY_2') + '" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">独立代理（账号1 / 默认，不影响微信）</div><input id="bfCfgProxy" value="' + esc(cfg.proxy || '') + '" placeholder="如 http://mihomo:7890（留空直连）" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">账号2 独立代理（留空自动沿用账号1代理）</div><input id="bfCfgProxy2" value="' + esc(cfg.proxy2 || '') + '" placeholder="留空沿用账号1；填 direct 强制直连" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
         '<div><div class="sub">允许采购的店主微信（逗号分隔）</div><input id="bfCfgAdmins" value="' + esc((cfg.buyAdmins || []).join(',')) + '" placeholder="Guldan-Warlock" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
         '<div><div class="sub">锁定采购工作群（逗号分隔）</div><input id="bfCfgGroups" value="' + esc((cfg.buyAllowedGroups || []).join(',')) + '" placeholder="Card库存管理" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
         '<div><div class="sub">单笔最多张数 / 单笔上限($)</div><div style="display:flex;gap:6px;"><input id="bfCfgMaxQty" type="number" min="1" max="20" value="' + esc(cfg.maxQty || 5) + '" style="width:80px;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /><input id="bfCfgMaxUsd" type="number" min="1" value="' + esc(cfg.maxAmountUsd || 200) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div></div>' +
-        '<div style="display:flex;align-items:flex-end;gap:10px;"><label class="sub" style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="bfCfgGroupOnly" type="checkbox" ' + (cfg.buyGroupOnly !== false ? 'checked' : '') + ' /> 仅限工作群 @机器人 可买</label></div>' +
+        '<div><div class="sub">24h限额：账号1 / 账号2 / 英国区</div><div style="display:flex;gap:6px;"><input id="bfCfgDailyLimit" type="number" min="1" max="500" title="账号1每日总限额" value="' + esc(cfg.dailyLimit || 25) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /><input id="bfCfgDailyLimit2" type="number" min="1" max="500" title="账号2每日总限额" value="' + esc(cfg.dailyLimit2 || 15) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /><input id="bfCfgUkLimit" type="number" min="1" max="100" title="英国区Apple每日限额" value="' + esc(cfg.ukDailyLimit || 5) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div></div>' +
+        '<div style="grid-column:1 / -1;display:flex;align-items:center;gap:10px;"><label class="sub" style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="bfCfgGroupOnly" type="checkbox" ' + (cfg.buyGroupOnly !== false ? 'checked' : '') + ' /> 仅限工作群 @机器人 可买</label><span class="sub">群指令：采购 / 采购-1（账号1） · 采购-2（账号2） · 余额-1 / 余额-2</span></div>' +
       '</div>' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
         '<span id="bfCfgMsg" class="sub">配置存入 NAS SQLite，容器重启不丢失。</span>' +
@@ -304,11 +310,16 @@ async function saveBitrefillConfig() {
   const msgEl = document.getElementById('bfCfgMsg');
   const payload = {
     apiKey: (document.getElementById('bfCfgKey')?.value || '').trim(),
+    apiKey2: (document.getElementById('bfCfgKey2')?.value || '').trim(),
     proxy: (document.getElementById('bfCfgProxy')?.value || '').trim(),
+    proxy2: (document.getElementById('bfCfgProxy2')?.value || '').trim(),
     buyAdmins: (document.getElementById('bfCfgAdmins')?.value || '').trim(),
     buyAllowedGroups: (document.getElementById('bfCfgGroups')?.value || '').trim(),
     maxQty: Number(document.getElementById('bfCfgMaxQty')?.value || 5),
     maxAmountUsd: Number(document.getElementById('bfCfgMaxUsd')?.value || 200),
+    dailyLimit: Number(document.getElementById('bfCfgDailyLimit')?.value || 25),
+    dailyLimit2: Number(document.getElementById('bfCfgDailyLimit2')?.value || 15),
+    ukDailyLimit: Number(document.getElementById('bfCfgUkLimit')?.value || 5),
     buyGroupOnly: Boolean(document.getElementById('bfCfgGroupOnly')?.checked)
   };
   try {
@@ -455,8 +466,9 @@ async function refreshAll() {
             const costHtml = r.isTest
               ? '免费(测)'
               : (r.unitPay != null ? esc(r.unitPay + ' ' + r.payCurrency) : '-') + (r.unitCny != null ? '<div class="sub">¥' + Number(r.unitCny).toFixed(2) + '</div>' : '');
+            const accTag = Number(r.account) === 2 ? '[账2]' : '';
             return '<tr><td class="mono">' + esc((r.time || '').slice(5, 16)) +
-              '</td><td class="mono">' + esc((r.isTest ? '[测]' : '') + r.country + ' ' + r.faceValue + ' ' + r.currency) +
+              '</td><td class="mono">' + esc(accTag + (r.isTest ? '[测]' : '') + r.country + ' ' + r.faceValue + ' ' + r.currency) +
               '</td><td>' + codeHtml +
               '</td><td class="mono">' + costHtml +
               '</td><td>' + esc(r.statusLabel) + '</td></tr>';
@@ -538,11 +550,34 @@ setInterval(refreshAll, 15000);
 </html>`;
 }
 
-export async function createBotRuntime(configOverrides = {}, { bitrefillClient: customBitrefill = null } = {}) {
+export async function createBotRuntime(
+  configOverrides = {},
+  { bitrefillClient: customBitrefill = null, bitrefillClients: customBitrefillClients = null } = {}
+) {
   const config = await loadBotConfig(configOverrides);
   const db = new InventoryDB(config.dbPath);
   const monitorStore = new MonitorDataStore(config.monitorDataPath);
-  const bitrefillClient = customBitrefill || new BitrefillClient(config.bitrefill);
+
+  const resolveProxy2 = (bfCfg) => {
+    const p2 = String(bfCfg?.proxy2 || "").trim();
+    if (!p2) return String(bfCfg?.proxy || "").trim();
+    if (p2.toLowerCase() === "direct") return "";
+    return p2;
+  };
+
+  const buildAccount2ClientCfg = (bfCfg) => ({
+    ...bfCfg,
+    apiKey: bfCfg?.apiKey2 || "",
+    apiId: bfCfg?.apiId2 || "",
+    apiSecret: bfCfg?.apiSecret2 || "",
+    proxy: resolveProxy2(bfCfg),
+  });
+
+  const bitrefillClient =
+    customBitrefillClients?.[1] || customBitrefill || new BitrefillClient(config.bitrefill);
+  const bitrefillClient2 =
+    customBitrefillClients?.[2] || new BitrefillClient(buildAccount2ClientCfg(config.bitrefill));
+  const bitrefillClients = { 1: bitrefillClient, 2: bitrefillClient2 };
 
   // 从 SQLite 恢复持久化的设备 Key 与网页白名单配置
   if (!config.wechat.key) {
@@ -575,7 +610,9 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
       const savedBf = JSON.parse(savedBfRaw);
       if (savedBf && typeof savedBf === "object") {
         if (savedBf.apiKey) config.bitrefill.apiKey = String(savedBf.apiKey).trim();
+        if (savedBf.apiKey2) config.bitrefill.apiKey2 = String(savedBf.apiKey2).trim();
         if (savedBf.proxy !== undefined) config.bitrefill.proxy = String(savedBf.proxy || "").trim();
+        if (savedBf.proxy2 !== undefined) config.bitrefill.proxy2 = String(savedBf.proxy2 || "").trim();
         if (Array.isArray(savedBf.buyAdmins)) config.bitrefill.buyAdmins = savedBf.buyAdmins;
         if (Array.isArray(savedBf.buyAllowedGroups)) {
           config.bitrefill.buyAllowedGroups = savedBf.buyAllowedGroups;
@@ -589,8 +626,20 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
         if (Number(savedBf.maxAmountUsd) > 0) {
           config.bitrefill.maxAmountUsd = Number(savedBf.maxAmountUsd);
         }
-        if (!customBitrefill && typeof bitrefillClient.updateConfig === "function") {
+        if (Number(savedBf.dailyLimit) > 0) {
+          config.bitrefill.dailyLimit = Math.min(500, Math.max(1, Math.floor(Number(savedBf.dailyLimit))));
+        }
+        if (Number(savedBf.dailyLimit2) > 0) {
+          config.bitrefill.dailyLimit2 = Math.min(500, Math.max(1, Math.floor(Number(savedBf.dailyLimit2))));
+        }
+        if (Number(savedBf.ukDailyLimit) > 0) {
+          config.bitrefill.ukDailyLimit = Math.min(100, Math.max(1, Math.floor(Number(savedBf.ukDailyLimit))));
+        }
+        if (!customBitrefill && !customBitrefillClients?.[1] && typeof bitrefillClient.updateConfig === "function") {
           bitrefillClient.updateConfig(config.bitrefill);
+        }
+        if (!customBitrefillClients?.[2] && typeof bitrefillClient2.updateConfig === "function") {
+          bitrefillClient2.updateConfig(buildAccount2ClientCfg(config.bitrefill));
         }
       }
     } catch {
@@ -598,15 +647,21 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
     }
   }
 
+  const maskApiKey = (k) => {
+    const s = String(k || "");
+    return s.length > 10 ? `${s.slice(0, 5)}...${s.slice(-4)}` : s ? "已设置" : "";
+  };
+
   const getSafeBitrefillConfig = () => {
-    const key = String(config.bitrefill?.apiKey || "");
-    const masked =
-      key.length > 10 ? `${key.slice(0, 5)}...${key.slice(-4)}` : key ? "已设置" : "";
     return {
       configured: bitrefillClient.isConfigured(),
       authMode: bitrefillClient.getAuthMode(),
-      apiKeyMasked: masked,
+      apiKeyMasked: maskApiKey(config.bitrefill?.apiKey),
+      configured2: bitrefillClient2.isConfigured(),
+      authMode2: bitrefillClient2.getAuthMode(),
+      apiKey2Masked: maskApiKey(config.bitrefill?.apiKey2),
       proxy: config.bitrefill?.proxy || "",
+      proxy2: config.bitrefill?.proxy2 || "",
       hasProxy: Boolean(config.bitrefill?.proxy),
       buyGroupOnly: config.bitrefill?.buyGroupOnly !== false,
       buyAdmins: config.bitrefill?.buyAdmins || [],
@@ -614,10 +669,13 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
       buyAllowedGroups: config.bitrefill?.buyAllowedGroups || [],
       maxQty: config.bitrefill?.maxQty || 5,
       maxAmountUsd: config.bitrefill?.maxAmountUsd || 200,
+      dailyLimit: config.bitrefill?.dailyLimit || 25,
+      dailyLimit2: config.bitrefill?.dailyLimit2 || 15,
+      ukDailyLimit: config.bitrefill?.ukDailyLimit || 5,
     };
   };
 
-  const engine = new CommandEngine({ db, monitorStore, config, bitrefillClient });
+  const engine = new CommandEngine({ db, monitorStore, config, bitrefillClient, bitrefillClients });
 
   const wechat = new WeChatPadAdapter({
     config,
@@ -785,8 +843,14 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
           if (typeof body.apiKey === "string" && body.apiKey.trim()) {
             config.bitrefill.apiKey = body.apiKey.trim();
           }
+          if (typeof body.apiKey2 === "string" && body.apiKey2.trim()) {
+            config.bitrefill.apiKey2 = body.apiKey2.trim();
+          }
           if (body.proxy !== undefined) {
             config.bitrefill.proxy = String(body.proxy || "").trim();
+          }
+          if (body.proxy2 !== undefined) {
+            config.bitrefill.proxy2 = String(body.proxy2 || "").trim();
           }
           if (body.buyAdmins !== undefined) {
             config.bitrefill.buyAdmins = splitList(body.buyAdmins);
@@ -803,27 +867,44 @@ export async function createBotRuntime(configOverrides = {}, { bitrefillClient: 
           if (Number(body.maxAmountUsd) > 0) {
             config.bitrefill.maxAmountUsd = Math.max(1, Number(body.maxAmountUsd));
           }
+          if (Number(body.dailyLimit) > 0) {
+            config.bitrefill.dailyLimit = Math.min(500, Math.max(1, Math.floor(Number(body.dailyLimit))));
+          }
+          if (Number(body.dailyLimit2) > 0) {
+            config.bitrefill.dailyLimit2 = Math.min(500, Math.max(1, Math.floor(Number(body.dailyLimit2))));
+          }
+          if (Number(body.ukDailyLimit) > 0) {
+            config.bitrefill.ukDailyLimit = Math.min(100, Math.max(1, Math.floor(Number(body.ukDailyLimit))));
+          }
 
           if (typeof bitrefillClient.updateConfig === "function") {
             bitrefillClient.updateConfig(config.bitrefill);
+          }
+          if (typeof bitrefillClient2.updateConfig === "function") {
+            bitrefillClient2.updateConfig(buildAccount2ClientCfg(config.bitrefill));
           }
 
           db.setSetting(
             "bitrefill_settings",
             JSON.stringify({
               apiKey: config.bitrefill.apiKey,
+              apiKey2: config.bitrefill.apiKey2,
               proxy: config.bitrefill.proxy,
+              proxy2: config.bitrefill.proxy2,
               buyAdmins: config.bitrefill.buyAdmins,
               buyAllowedGroups: config.bitrefill.buyAllowedGroups,
               buyGroupOnly: config.bitrefill.buyGroupOnly,
               maxQty: config.bitrefill.maxQty,
               maxAmountUsd: config.bitrefill.maxAmountUsd,
+              dailyLimit: config.bitrefill.dailyLimit,
+              dailyLimit2: config.bitrefill.dailyLimit2,
+              ukDailyLimit: config.bitrefill.ukDailyLimit,
             })
           );
           db.logOp({
             action: "bf_config_update",
             actor: "console-admin",
-            summary: `更新 Bitrefill 后台配置 (店主:${config.bitrefill.buyAdmins.join(",") || "空"}, 群:${config.bitrefill.buyAllowedGroups.join(",") || "全部"}, 代理:${config.bitrefill.proxy ? "已设" : "直连"})`,
+            summary: `更新 Bitrefill 后台配置 (账号1:${bitrefillClient.isConfigured() ? "已配" : "未配"}, 账号2:${bitrefillClient2.isConfigured() ? "已配" : "未配"}, 限额:${config.bitrefill.dailyLimit}/${config.bitrefill.dailyLimit2}/UK${config.bitrefill.ukDailyLimit})`,
           });
 
           return sendJson(res, 200, { ok: true, config: getSafeBitrefillConfig() });

@@ -686,26 +686,32 @@ export class BitrefillClient {
   }
 
   /**
-   * 统计 Bitrefill 账号滚动 24 小时「单笔购买」限额（默认 25 笔/24h）及下一次恢复时间
-   * - 与官网 Account Limits 口径一致：统计过去 24h 内所有已发货(delivered)子订单（含网页购买、余额充值等）
+   * 统计 Bitrefill 账号滚动 24 小时限额及下一次恢复时间
+   * - 总限额（账号1默认25 / 账号2默认15）：统计过去 24h 内所有已发货(delivered)子订单（含英国区、网页购买、余额充值等）
+   * - 可选单品专项限额（如英国区 apple-united-kingdom 默认 5 张/24h）：从同一批 24h 订单中同步统计，零额外请求
    * - extraDeliveredOrders：传入刚出卡的子单（按 orderId 去重），避免刚扣款后 /orders 索引短暂延迟漏算
    */
   async getDailyPurchaseQuota({
     dailyLimit = 25,
+    productId = "",
+    productDailyLimit = 0,
     extraDeliveredOrders = [],
     nowMs = Date.now(),
     pageSize = 50,
     maxPages = 3,
   } = {}) {
     const limit = Math.max(1, Math.floor(Number(dailyLimit) || 25));
+    const targetPid = String(productId || "").trim().toLowerCase();
+    const prodLimit = Math.max(0, Math.floor(Number(productDailyLimit) || 0));
     const windowMs = 24 * 60 * 60 * 1000;
     const windowStart = nowMs - windowMs;
     const futureToleranceMs = nowMs + 5 * 60 * 1000;
 
     const seenIds = new Set();
-    const deliveredTimestamps = [];
+    const allTimestamps = [];
+    const prodTimestamps = [];
 
-    const tryCollect = (orderId, status, timeVal) => {
+    const tryCollect = (orderId, status, timeVal, itemProductId = "") => {
       if (String(status || "").toLowerCase() !== "delivered") return;
       const ts = typeof timeVal === "number" ? timeVal : new Date(timeVal || 0).getTime();
       if (!Number.isFinite(ts) || ts < windowStart || ts > futureToleranceMs) return;
@@ -714,7 +720,10 @@ export class BitrefillClient {
         if (seenIds.has(idKey)) return;
         seenIds.add(idKey);
       }
-      deliveredTimestamps.push(ts);
+      allTimestamps.push(ts);
+      if (targetPid && prodLimit > 0 && String(itemProductId || "").trim().toLowerCase() === targetPid) {
+        prodTimestamps.push(ts);
+      }
     };
 
     let start = 0;
@@ -734,7 +743,8 @@ export class BitrefillClient {
         if (Number.isFinite(ts) && ts < oldestInPageMs) {
           oldestInPageMs = ts;
         }
-        tryCollect(o?.id, o?.status, refTime);
+        const pid = o?.product?.id || o?.product_id || "";
+        tryCollect(o?.id, o?.status, refTime, pid);
       }
 
       if (items.length < size || oldestInPageMs < windowStart) {
@@ -749,29 +759,44 @@ export class BitrefillClient {
         tryCollect(
           eo.orderId || eo.id,
           eo.status || "delivered",
-          eo.deliveredTime || eo.delivered_time || eo.created_time || nowMs
+          eo.deliveredTime || eo.delivered_time || eo.created_time || nowMs,
+          eo.productId || eo.product_id || eo.product?.id || ""
         );
       }
     }
 
-    deliveredTimestamps.sort((a, b) => a - b);
-    const used = deliveredTimestamps.length;
-    const remaining = Math.max(0, limit - used);
+    const calcBucket = (timestamps, bucketLimit) => {
+      timestamps.sort((a, b) => a - b);
+      const used = timestamps.length;
+      const remaining = Math.max(0, bucketLimit - used);
+      let nextRestoreAt = null;
+      let nextRestoreCount = 0;
+      if (timestamps.length > 0) {
+        const oldestMs = timestamps[0];
+        nextRestoreAt = new Date(oldestMs + windowMs).toISOString();
+        nextRestoreCount = timestamps.filter((ts) => ts - oldestMs <= 60 * 1000).length;
+      }
+      return {
+        limit: bucketLimit,
+        used,
+        remaining,
+        nextRestoreAt,
+        nextRestoreCount,
+      };
+    };
 
-    let nextRestoreAt = null;
-    let nextRestoreCount = 0;
-    if (deliveredTimestamps.length > 0) {
-      const oldestMs = deliveredTimestamps[0];
-      nextRestoreAt = new Date(oldestMs + windowMs).toISOString();
-      nextRestoreCount = deliveredTimestamps.filter((ts) => ts - oldestMs <= 60 * 1000).length;
-    }
+    const totalBucket = calcBucket(allTimestamps, limit);
+    const productQuota =
+      targetPid && prodLimit > 0
+        ? {
+            productId: targetPid,
+            ...calcBucket(prodTimestamps, prodLimit),
+          }
+        : null;
 
     return {
-      limit,
-      used,
-      remaining,
-      nextRestoreAt,
-      nextRestoreCount,
+      ...totalBucket,
+      productQuota,
     };
   }
 
@@ -821,6 +846,7 @@ export class BitrefillClient {
           const ri = det?.redemption_info || {};
           return {
             orderId: det?.id || os.id,
+            productId: det?.product?.id || os?.product?.id || "",
             status: String(det?.status || os.status || "unknown").toLowerCase(),
             code: ri.code || "",
             link: ri.link || "",

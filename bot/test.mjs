@@ -1137,6 +1137,235 @@ async function runTests() {
       assert.equal(doneRes.replies[1], "UK20-QUOTA-TEST-CODE");
     });
 
+    await test("17. 英国区5张限额联动总限额(25/15) + 仅英国区提示 + 双账号 采购-1/采购-2 独立路由", async () => {
+      const { BitrefillClient } = await import("./bitrefill-client.mjs");
+      const bf = new BitrefillClient({ apiKey: "dummy_uk_key" });
+
+      const nowMs = new Date("2026-12-11T10:43:00+08:00").getTime();
+      bf._request = async () => ({
+        data: [
+          // 英国区 Apple 24h 内 4 张（同时计入总限额）
+          { id: "uk1", status: "delivered", product: { id: "apple-united-kingdom" }, delivered_time: "2026-12-11T09:00:00+08:00" },
+          { id: "uk2", status: "delivered", product: { id: "apple-united-kingdom" }, delivered_time: "2026-12-11T08:00:00+08:00" },
+          { id: "uk3", status: "delivered", product: { id: "apple-united-kingdom" }, delivered_time: "2026-12-10T15:00:00+08:00" },
+          { id: "uk4", status: "delivered", product: { id: "apple-united-kingdom" }, delivered_time: "2026-12-10T13:06:00+08:00" },
+          // 非英国区 1 张（仅计入总限额，不计入英国区，且比 uk4 更早 -> 总限额恢复时间 12-11 11:19）
+          { id: "fr1", status: "delivered", product: { id: "apple-france" }, delivered_time: "2026-12-10T11:19:00+08:00" },
+        ],
+      });
+
+      // 按账号2的 15 每天 + 英国区 5 每天测算：总计 5 笔（剩 10/15，恢复 12-11 11:19），英国区 4 笔（剩 1/5，恢复 12-11 13:06）
+      const qDual = await bf.getDailyPurchaseQuota({
+        dailyLimit: 15,
+        productId: "apple-united-kingdom",
+        productDailyLimit: 5,
+        nowMs,
+      });
+      assert.equal(qDual.used, 5);
+      assert.equal(qDual.remaining, 10);
+      assert.equal(new Date(qDual.nextRestoreAt).getTime(), new Date("2026-12-11T11:19:00+08:00").getTime());
+      assert.ok(qDual.productQuota);
+      assert.equal(qDual.productQuota.used, 4);
+      assert.equal(qDual.productQuota.remaining, 1);
+      assert.equal(
+        new Date(qDual.productQuota.nextRestoreAt).getTime(),
+        new Date("2026-12-11T13:06:00+08:00").getTime()
+      );
+
+      // 构造双账号 Mock 客户端，验证：
+      // 1) 账号1 英国区剩 1 张：买 2 张被前置拦截（不调 createInvoice）且提示可切采购-2
+      // 2) 账号2 采购-2 GB 20 1张 -> 确认后自动用账号2扣款（账号1零扣款），成功单显示英国区剩余与 15 笔总限额
+      // 3) 账号2 采购-2 FR 20 -> 非英国区确认单/成功单绝不显示「英国区今日剩余」
+      let acc1CreateCalls = 0;
+      let acc1PayCalls = 0;
+      let acc2PayCalls = 0;
+
+      const makeMockAccount = ({ acc, bal, totalLimit, totalUsed, ukUsed }) => {
+        let curBal = bal;
+        let curTotalUsed = totalUsed;
+        let curUkUsed = ukUsed;
+        let seq = 0;
+        return {
+          isConfigured: () => true,
+          getAuthMode: () => "personal_bearer",
+          getBalance: async () => ({ balance: curBal, currency: "USD" }),
+          getDailyPurchaseQuota: async ({ dailyLimit = totalLimit, productId = "", productDailyLimit = 0 } = {}) => ({
+            limit: dailyLimit,
+            used: curTotalUsed,
+            remaining: Math.max(0, dailyLimit - curTotalUsed),
+            nextRestoreAt: "2026-12-11T03:19:00.000Z", // 北京时间 12-11 11:19
+            nextRestoreCount: 1,
+            productQuota:
+              productId && productDailyLimit > 0
+                ? {
+                    productId,
+                    limit: productDailyLimit,
+                    used: curUkUsed,
+                    remaining: Math.max(0, productDailyLimit - curUkUsed),
+                    nextRestoreAt: "2026-12-11T05:06:00.000Z", // 北京时间 12-11 13:06
+                    nextRestoreCount: 1,
+                  }
+                : null,
+          }),
+          resolveProduct: async ({ country }) => {
+            if (country === "GB") {
+              return {
+                id: "apple-united-kingdom",
+                name: "Apple United Kingdom",
+                country: "GB",
+                currency: "GBP",
+                inStock: true,
+                packages: [{ id: "apple-united-kingdom<&>20", value: "20" }],
+                range: null,
+              };
+            }
+            return {
+              id: "apple-france",
+              name: "Apple France",
+              country: "FR",
+              currency: "EUR",
+              inStock: true,
+              packages: [{ id: "apple-france<&>20", value: "20" }],
+              range: null,
+            };
+          },
+          matchDenomination: (prod, fv) => ({ mode: "package", packageId: `${prod.id}<&>${fv}`, value: fv }),
+          createInvoice: async ({ productId, quantity }) => {
+            if (acc === 1) acc1CreateCalls++;
+            seq++;
+            return {
+              id: `inv_acc${acc}_${seq}`,
+              status: "unpaid",
+              payment: { method: "balance", currency: "USD", price: 25 * quantity, price_usd: 25 * quantity },
+              orders: [{ id: `ord_acc${acc}_${seq}`, status: "created", product: { id: productId } }],
+            };
+          },
+          payInvoice: async (invoiceId) => {
+            if (acc === 1) acc1PayCalls++;
+            else acc2PayCalls++;
+            curBal -= 25;
+            curTotalUsed += 1;
+            if (invoiceId.includes("_1")) curUkUsed += 1;
+            return {
+              id: invoiceId,
+              status: "complete",
+              orders: [{ id: `ord_${invoiceId}`, status: "delivered" }],
+            };
+          },
+          waitAndFetchOrders: async (invoiceId) => ({
+            invoice: { id: invoiceId, status: "complete" },
+            cards: [
+              {
+                orderId: `ord_${invoiceId}`,
+                productId: invoiceId.includes("_1") ? "apple-united-kingdom" : "apple-france",
+                status: "delivered",
+                code: `CODE-ACC${acc}-${invoiceId}`,
+                link: "",
+                pin: "",
+                instructions: "",
+                deliveredTime: new Date().toISOString(),
+                error: "",
+              },
+            ],
+          }),
+        };
+      };
+
+      const dualEngine = new CommandEngine({
+        db,
+        monitorStore,
+        bitrefillClients: {
+          1: makeMockAccount({ acc: 1, bal: 300, totalLimit: 25, totalUsed: 10, ukUsed: 4 }),
+          2: makeMockAccount({ acc: 2, bal: 180, totalLimit: 15, totalUsed: 5, ukUsed: 2 }),
+        },
+        config: {
+          ...config,
+          bitrefill: {
+            buyAdmins: ["Guldan-Warlock"],
+            buyAllowedGroups: ["Card库存管理"],
+            buyGroupOnly: true,
+            maxQty: 5,
+            maxAmountUsd: 200,
+            dailyLimit: 25,
+            dailyLimit2: 15,
+            ukDailyLimit: 5,
+            confirmTtlSec: 180,
+          },
+        },
+      });
+
+      // (a) 账号1 英国区仅剩 1 张，买 2 张应被前置拦截且不调用 createInvoice
+      const rUkBlocked = await dualEngine.handleMessage({
+        text: "@小六机器人 采购-1 GB 20 2张",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.equal(acc1CreateCalls, 0, "英国区超限时应前置拦截，不调用 createInvoice");
+      assert.match(rUkBlocked, /----英国区今日限额不足------/);
+      assert.match(rUkBlocked, /英国区今日剩余: 1\/5 张/);
+      assert.match(rUkBlocked, /英国区下次恢复: 12-11 13:06 \(\+1张\)/);
+      assert.match(rUkBlocked, /采购-2 GB 20 2/);
+
+      // (b) 切账号2 买英国区 1 张：确认单与成功单均显示账号2、英国区剩余(5)与总限额(15)
+      const rAcc2GbPrep = await dualEngine.handleMessageEx({
+        text: "@小六机器人 采购-2 GB 20",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(rAcc2GbPrep.replies[0], /----Bitrefill 采购确认单 \(账号2\)------/);
+      assert.match(rAcc2GbPrep.replies[0], /采购账号: 账号2 \(24h限额15笔\)/);
+      assert.match(rAcc2GbPrep.replies[0], /英国区今日剩余: 3\/5 张/);
+      assert.match(rAcc2GbPrep.replies[0], /英国区下次恢复: 12-11 13:06 \(\+1张\)/);
+      assert.match(rAcc2GbPrep.replies[0], /今日剩余限额: 10\/15 笔/);
+      assert.match(rAcc2GbPrep.replies[0], /下次恢复时间: 12-11 11:19 \(\+1笔\)/);
+
+      const rAcc2GbDone = await dualEngine.handleMessageEx({
+        text: `@小六机器人 ${rAcc2GbPrep.replies[1]}`,
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.equal(acc1PayCalls, 0, "确认账号2预下单绝不可扣账号1");
+      assert.equal(acc2PayCalls, 1, "应路由到账号2扣款");
+      assert.match(rAcc2GbDone.replies[0], /----Bitrefill 采购成功 \(账号2\)------/);
+      assert.match(rAcc2GbDone.replies[0], /剩余余额: 155\.00 USD/);
+      assert.match(rAcc2GbDone.replies[0], /英国区今日剩余: 2\/5 张/);
+      assert.match(rAcc2GbDone.replies[0], /今日剩余限额: 9\/15 笔/);
+
+      // (c) 非英国区（FR）确认单与成功单不显示英国区限额，仅显示总限额
+      const rAcc2FrPrep = await dualEngine.handleMessageEx({
+        text: "@小六机器人 采购-2 FR 20",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.doesNotMatch(rAcc2FrPrep.replies[0], /英国区今日剩余/);
+      assert.match(rAcc2FrPrep.replies[0], /今日剩余限额: 9\/15 笔/);
+
+      const rAcc2FrDone = await dualEngine.handleMessageEx({
+        text: `@小六机器人 ${rAcc2FrPrep.replies[1]}`,
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.doesNotMatch(rAcc2FrDone.replies[0], /英国区今日剩余/);
+      assert.match(rAcc2FrDone.replies[0], /剩余余额: 130\.00 USD/);
+      assert.match(rAcc2FrDone.replies[0], /今日剩余限额: 8\/15 笔/);
+
+      // (d) 余额-2 指令独立查询账号2余额与 15 笔限额
+      const rBal2 = await dualEngine.handleMessage({
+        text: "@小六机器人 余额-2",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(rBal2, /----Bitrefill 账户余额 \(账号2\)------/);
+      assert.match(rBal2, /130\.00 USD/);
+      assert.match(rBal2, /今日剩余限额: 8\/15 笔/);
+    });
+
     console.log(`\n🎉 全部 ${passed} 项端到端自测通过！`);
   } finally {
     db.close();

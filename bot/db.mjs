@@ -291,6 +291,7 @@ export class InventoryDB {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         confirm_code TEXT NOT NULL,
         invoice_id TEXT NOT NULL UNIQUE,
+        account INTEGER NOT NULL DEFAULT 1,
         status TEXT NOT NULL DEFAULT 'pending_confirm',
         is_test INTEGER NOT NULL DEFAULT 0,
         brand TEXT NOT NULL,
@@ -341,6 +342,12 @@ export class InventoryDB {
     const cols = this.db.prepare(`PRAGMA table_info(cards)`).all();
     if (!cols.some((c) => c.name === "order_no")) {
       this.db.exec(`ALTER TABLE cards ADD COLUMN order_no TEXT NOT NULL DEFAULT ''`);
+    }
+
+    // 兼容存量旧表：若旧库 bitrefill_orders 缺少 account 字段，无痛自动迁移（默认账号1）
+    const bfCols = this.db.prepare(`PRAGMA table_info(bitrefill_orders)`).all();
+    if (!bfCols.some((c) => c.name === "account")) {
+      this.db.exec(`ALTER TABLE bitrefill_orders ADD COLUMN account INTEGER NOT NULL DEFAULT 1`);
     }
 
     // 启动时从 SQLite 主库同步重建本地 CSV 台账（含历史记录完整明文卡密），方便直接在 NAS 文件管理查阅
@@ -1619,6 +1626,7 @@ export class InventoryDB {
 
   createBitrefillOrder({
     invoiceId,
+    account = 1,
     confirmCode = null,
     isTest = false,
     brand,
@@ -1642,19 +1650,21 @@ export class InventoryDB {
     const ts = new Date(now).toISOString();
     const expiresAt = new Date(now + Math.max(30, Number(ttlSec) || 180) * 1000).toISOString();
     const code = confirmCode || this.generateConfirmCode();
+    const accNo = Number(account) === 2 ? 2 : 1;
 
     this.db
       .prepare(
         `INSERT INTO bitrefill_orders (
-          confirm_code, invoice_id, status, is_test, brand, country,
+          confirm_code, invoice_id, account, status, is_test, brand, country,
           product_id, product_name, face_value, currency, quantity,
           pay_price, pay_currency, pay_price_cny, auto_stock_in,
           order_ids_json, cards_json, note, actor, chat_id, expires_at, created_at
-        ) VALUES (?, ?, 'pending_confirm', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, 'pending_confirm', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`
       )
       .run(
         code,
         String(invoiceId),
+        accNo,
         isTest ? 1 : 0,
         brand,
         country,
@@ -1679,8 +1689,8 @@ export class InventoryDB {
       action: "bf_precreate",
       actor,
       chatId,
-      summary: `Bitrefill 预下单 ${isTest ? "[测试] " : ""}${country} ${faceValue}${currency}×${quantity} (码:${code})`,
-      detail: JSON.stringify({ invoiceId, payPrice, payCurrency }),
+      summary: `Bitrefill${accNo === 2 ? "[账号2]" : ""} 预下单 ${isTest ? "[测试] " : ""}${country} ${faceValue}${currency}×${quantity} (码:${code})`,
+      detail: JSON.stringify({ account: accNo, invoiceId, payPrice, payCurrency }),
     });
     this._rewriteBitrefillCsv();
     return this.getBitrefillOrder(invoiceId);
@@ -1870,6 +1880,7 @@ export class InventoryDB {
         for (const c of cards) {
           flat.push({
             time: sh.dateTime,
+            account: Number(r.account || 1),
             country: r.country,
             brand: r.brand,
             productName: r.product_name || r.product_id,
@@ -1898,6 +1909,7 @@ export class InventoryDB {
       } else {
         flat.push({
           time: sh.dateTime,
+          account: Number(r.account || 1),
           country: r.country,
           brand: r.brand,
           productName: r.product_name || r.product_id,

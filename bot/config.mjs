@@ -80,8 +80,12 @@ export async function loadBotConfig(overrides = {}) {
       apiKey: (env.BITREFILL_API_KEY || "").trim(),
       apiId: (env.BITREFILL_API_ID || "").trim(),
       apiSecret: (env.BITREFILL_API_SECRET || "").trim(),
+      apiKey2: (env.BITREFILL_API_KEY_2 || "").trim(),
+      apiId2: (env.BITREFILL_API_ID_2 || "").trim(),
+      apiSecret2: (env.BITREFILL_API_SECRET_2 || "").trim(),
       apiBase: (env.BITREFILL_API_BASE || "https://api.bitrefill.com/v2").trim(),
       proxy: (env.BITREFILL_PROXY || "").trim(),
+      proxy2: (env.BITREFILL_PROXY_2 || "").trim(),
       buyAdmins:
         env.BITREFILL_BUY_ADMINS !== undefined
           ? parseCommaList(env.BITREFILL_BUY_ADMINS)
@@ -94,6 +98,8 @@ export async function loadBotConfig(overrides = {}) {
       maxQty: Math.max(1, Math.min(20, Math.floor(parseNumber(env.BITREFILL_MAX_QTY, 5)))),
       maxAmountUsd: Math.max(1, parseNumber(env.BITREFILL_MAX_AMOUNT_USD, 200)),
       dailyLimit: Math.max(1, Math.min(500, Math.floor(parseNumber(env.BITREFILL_DAILY_LIMIT, 25)))),
+      dailyLimit2: Math.max(1, Math.min(500, Math.floor(parseNumber(env.BITREFILL_DAILY_LIMIT_2, 15)))),
+      ukDailyLimit: Math.max(1, Math.min(100, Math.floor(parseNumber(env.BITREFILL_UK_DAILY_LIMIT, 5)))),
       confirmTtlSec: Math.max(30, Math.min(600, Math.floor(parseNumber(env.BITREFILL_CONFIRM_TTL_SEC, 180)))),
       pollAttempts: Math.max(3, Math.min(30, Math.floor(parseNumber(env.BITREFILL_POLL_ATTEMPTS, 15)))),
       pollIntervalMs: Math.max(500, Math.min(5000, Math.floor(parseNumber(env.BITREFILL_POLL_INTERVAL_MS, 1800)))),
