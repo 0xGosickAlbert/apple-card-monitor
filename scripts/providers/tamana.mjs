@@ -1,9 +1,30 @@
-import { detectBrandSeries, fetchJson, isExcludedCountry, mapLimit, normalizeCountry, roundNum, sleep } from "../utils.mjs";
+import { detectBrandSeries, fetchJson, fetchText, isExcludedCountry, mapLimit, normalizeCountry, roundNum, sleep } from "../utils.mjs";
 
 const SITE_ID = "tamana";
 const SITE_NAME = "Statero";
 const BASE_URL = "https://tamana-api.bamboocardportal.com/api/app/brands";
-const USDT_MULTIPLIER = 1.04; // Statero（原 Tamana）前端结账使用 USDT，固定乘以 rp = 1.04 系数
+const SITE_ORIGIN = "https://tamana.bamboocardportal.com";
+const DEFAULT_USDT_MULTIPLIER = 1.03; // Statero 前端结账 USDT = 价格 / 汇率 × rp（2026-12-11 实测 rp = 1.03，Poland 500 → 124.8608 USDT）
+
+/**
+ * 实时读取 Statero 官网前端脚本中的 USDT 结账系数（形如 `rp=1.03,op="USDT"`），
+ * 官网调整系数后无需改代码；读取失败则回退到默认值。
+ */
+async function resolveUsdtMultiplier() {
+  try {
+    const html = await fetchText(`${SITE_ORIGIN}/`, {}, { timeoutMs: 15000, retries: 1 });
+    const jsPath = html.match(/\/static\/js\/main\.[a-z0-9]+\.js/)?.[0];
+    if (!jsPath) throw new Error("未找到官网主脚本");
+    const js = await fetchText(`${SITE_ORIGIN}${jsPath}`, {}, { timeoutMs: 45000, retries: 1 });
+    const m = js.match(/[A-Za-z_$][\w$]{0,3}=(\d+(?:\.\d+)?),[A-Za-z_$][\w$]{0,3}="USDT"/);
+    const val = m ? Number(m[1]) : NaN;
+    if (Number.isFinite(val) && val >= 1 && val <= 1.2) return val;
+    throw new Error(`系数异常: ${m?.[1]}`);
+  } catch (err) {
+    console.warn(`[Statero] 读取官网 USDT 系数失败，回退 ${DEFAULT_USDT_MULTIPLIER}: ${err.message}`);
+    return DEFAULT_USDT_MULTIPLIER;
+  }
+}
 const ITEM_EXCLUDED_RE =
   /\b(uber\s*one|premium|gametime|game\s*time|world\s*of\s*warcraft|wow|diablo|overwatch|online|membership|subscription|family|individual|expansion|pack|pass|plus|game\s*pass|gamepass|ea\s*play|gold|ultimate|core|essential|dlc|bundle|edition|\d+\s*robux|\d+\s*(?:m|mo|month|months|day|days|week|weeks|year|years|yr))\b/i;
 
@@ -21,6 +42,8 @@ const CURRENCY_TO_COUNTRY = {
  */
 export async function collectTamana() {
   const now = new Date().toISOString();
+  const USDT_MULTIPLIER = await resolveUsdtMultiplier();
+  console.log(`[Statero] USDT 结账系数 = ${USDT_MULTIPLIER}`);
   const matchedBrands = [];
   const pageSize = 1000;
   let skip = 0;
