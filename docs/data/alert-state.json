@@ -1,32 +1,32 @@
 {
-  "updatedAt": "2026-12-12T07:20:34.417Z",
+  "updatedAt": "2026-12-12T08:12:25.056Z",
   "items": {
     "apple|AU|tamana": {
       "inStock": false,
       "inStockCount": 0,
-      "lastCheckedAt": "2026-12-12T07:20:34.417Z",
-      "lastOutOfStockAt": "2026-12-12T07:20:34.417Z",
+      "lastCheckedAt": "2026-12-12T08:12:25.056Z",
+      "lastOutOfStockAt": "2026-12-12T08:12:25.056Z",
       "lastNotifiedAt": null
     },
     "apple|DE|coinsbee": {
       "inStock": true,
       "inStockCount": 15,
-      "lastCheckedAt": "2026-12-12T07:20:34.417Z",
+      "lastCheckedAt": "2026-12-12T08:12:25.056Z",
       "lastOutOfStockAt": "2026-12-10T10:38:18.584Z",
       "lastNotifiedAt": "2026-12-10T11:27:06.765Z"
     },
     "apple|PT|coinsbee": {
       "inStock": true,
       "inStockCount": 12,
-      "lastCheckedAt": "2026-12-12T07:20:34.417Z",
+      "lastCheckedAt": "2026-12-12T08:12:25.056Z",
       "lastOutOfStockAt": "2026-12-08T13:10:43.971Z",
       "lastNotifiedAt": "2026-12-08T14:02:34.085Z"
     },
     "apple|NZ|tamana": {
       "inStock": false,
       "inStockCount": 0,
-      "lastCheckedAt": "2026-12-12T07:20:34.417Z",
-      "lastOutOfStockAt": "2026-12-12T07:20:34.417Z",
+      "lastCheckedAt": "2026-12-12T08:12:25.056Z",
+      "lastOutOfStockAt": "2026-12-12T08:12:25.056Z",
       "lastNotifiedAt": null
     }
   },
@@ -34,22 +34,22 @@
     "apple|AU|tamana": {
       "initialized": true,
       "hadAnyStock": false,
-      "lastCheckedAt": "2026-12-12T07:20:34.417Z"
+      "lastCheckedAt": "2026-12-12T08:12:25.056Z"
     },
     "apple|DE|coinsbee": {
       "initialized": true,
       "hadAnyStock": true,
-      "lastCheckedAt": "2026-12-12T07:20:34.417Z"
+      "lastCheckedAt": "2026-12-12T08:12:25.056Z"
     },
     "apple|PT|coinsbee": {
       "initialized": true,
       "hadAnyStock": true,
-      "lastCheckedAt": "2026-12-12T07:20:34.417Z"
+      "lastCheckedAt": "2026-12-12T08:12:25.056Z"
     },
     "apple|NZ|tamana": {
       "initialized": true,
       "hadAnyStock": false,
-      "lastCheckedAt": "2026-12-12T07:20:34.417Z"
+      "lastCheckedAt": "2026-12-12T08:12:25.056Z"
     }
   }
 }
