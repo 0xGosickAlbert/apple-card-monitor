@@ -131,9 +131,22 @@ export async function runCollect() {
     let status = r.sourceStatus;
     let updatedAt = offers[0]?.updatedAt || new Date().toISOString();
 
-    // 若 Bitrefill 官方 API 未返回 Apple 产品，自动读取浏览器缓存快照
-    if (r.id === "bitrefill" && offers.length === 0 && browserCache?.sites?.bitrefill?.offers?.length) {
-      offers = browserCache.sites.bitrefill.offers;
+    // Bitrefill：优先以浏览器快照（含 8 系列全量官网实时 USDT 报价）为主，并与官方 API 报价按规格互补合并，
+    // 避免官方 API 仅返回少量局部品牌（如 14 条 Uber）时覆盖清空 Apple 等其余全部系列
+    if (r.id === "bitrefill" && browserCache?.sites?.bitrefill?.offers?.length) {
+      const mergedMap = new Map();
+      for (const bo of browserCache.sites.bitrefill.offers) {
+        const normalized = { ...bo, brand: bo.brand || "apple" };
+        mergedMap.set(offerKey(normalized), normalized);
+      }
+      for (const ao of offers) {
+        const normalized = { ...ao, brand: ao.brand || "apple" };
+        const k = offerKey(normalized);
+        if (!mergedMap.has(k)) {
+          mergedMap.set(k, normalized);
+        }
+      }
+      offers = [...mergedMap.values()];
       updatedAt = browserCache.sites.bitrefill.updatedAt || updatedAt;
       status = "browser_cache";
     }
