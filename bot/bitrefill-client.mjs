@@ -620,29 +620,166 @@ export class BitrefillClient {
   }
 
   /**
+   * 为无单档位的目标面值寻找最少张数的固定面值精准组合（例如 25 -> 20 + 5）
+   * 返回匹配好的 [{ mode, packageId, value, quantity }] 或 null
+   */
+  findBestDenominationSplit(product, targetFaceValue, maxQty = 5) {
+    const targetCents = Math.round(Number(targetFaceValue) * 100);
+    const lim = Math.max(2, Math.min(20, Math.floor(Number(maxQty) || 5)));
+    if (!(targetCents > 0)) return null;
+
+    const pkgs = (Array.isArray(product?.packages) ? product.packages : [])
+      .map((p) => {
+        const val = Number(p.value);
+        const cents = Math.round(val * 100);
+        const pkgId = p.id || p.package_id || "";
+        return { val, cents, pkgId };
+      })
+      .filter((p) => p.cents > 0 && p.cents < targetCents && p.pkgId)
+      .sort((a, b) => b.cents - a.cents);
+
+    if (!pkgs.length) return null;
+
+    // 按总张数 k = 2..lim 递增 DFS（优先大面值，找到的第一组即为张数最少且大面值优先的精准组合）
+    let found = null;
+    const dfs = (remCents, startIdx, needCount, picked) => {
+      if (found) return;
+      if (needCount === 0) {
+        if (remCents === 0) found = picked.slice();
+        return;
+      }
+      if (startIdx >= pkgs.length) return;
+      // 剪枝：即便全选剩余最大面值也不够
+      if (pkgs[startIdx].cents * needCount < remCents) return;
+      // 剪枝：即便全选最小面值也超了
+      if (pkgs[pkgs.length - 1].cents * needCount > remCents) return;
+
+      for (let i = startIdx; i < pkgs.length; i++) {
+        const c = pkgs[i].cents;
+        if (c > remCents) continue;
+        if (c * needCount < remCents) break;
+        picked.push(pkgs[i]);
+        dfs(remCents - c, i, needCount - 1, picked);
+        picked.pop();
+        if (found) return;
+      }
+    };
+
+    for (let k = 2; k <= lim; k++) {
+      dfs(targetCents, 0, k, []);
+      if (found) break;
+    }
+
+    if (!found) return null;
+
+    const merged = new Map();
+    for (const p of found) {
+      const prev = merged.get(p.pkgId);
+      if (prev) prev.quantity += 1;
+      else merged.set(p.pkgId, { mode: "package", packageId: p.pkgId, value: p.val, quantity: 1 });
+    }
+    return [...merged.values()].sort((a, b) => b.value - a.value);
+  }
+
+  /**
+   * 匹配单个或多个面值（支持显式 5+20 组合，也支持单面值如 25 自动拆分为 20+5）
+   */
+  matchDenominationCombo(product, faceValues, { repeat = 1, maxQty = 5, allowAutoSplit = true } = {}) {
+    const vals = (Array.isArray(faceValues) ? faceValues : [faceValues]).map(Number);
+    const mult = Math.max(1, Math.floor(Number(repeat) || 1));
+    if (!vals.length || vals.some((v) => !(v > 0))) {
+      throw new BitrefillApiError(`无效面值: ${faceValues}`, { errorCode: "invalid_value" });
+    }
+
+    // 单面值优先直接匹配，匹配失败时尝试自动拆单
+    if (vals.length === 1) {
+      try {
+        const d = this.matchDenomination(product, vals[0]);
+        return {
+          items: [{ ...d, quantity: mult }],
+          totalFaceValue: Number((vals[0] * mult).toFixed(2)),
+          totalQty: mult,
+          autoSplit: false,
+        };
+      } catch (err) {
+        if (!allowAutoSplit || err?.errorCode !== "invalid_value") throw err;
+        const maxPerUnit = Math.floor(maxQty / mult);
+        const splitItems = maxPerUnit >= 2 ? this.findBestDenominationSplit(product, vals[0], maxPerUnit) : null;
+        if (!splitItems) throw err;
+        const scaled = splitItems.map((it) => ({ ...it, quantity: it.quantity * mult }));
+        const totalQty = scaled.reduce((s, it) => s + it.quantity, 0);
+        return {
+          items: scaled,
+          totalFaceValue: Number((vals[0] * mult).toFixed(2)),
+          totalQty,
+          autoSplit: true,
+        };
+      }
+    }
+
+    // 显式多面值组合（如 5+20 或 5+5+20）：逐项校验并合并相同规格
+    const merged = new Map();
+    for (const v of vals) {
+      const d = this.matchDenomination(product, v);
+      const key = d.packageId ? `pkg:${d.packageId}` : `rng:${d.value}`;
+      const prev = merged.get(key);
+      if (prev) prev.quantity += mult;
+      else merged.set(key, { ...d, quantity: mult });
+    }
+    const items = [...merged.values()].sort((a, b) => b.value - a.value);
+    const totalQty = items.reduce((s, it) => s + it.quantity, 0);
+    const totalFaceValue = Number(items.reduce((s, it) => s + it.value * it.quantity, 0).toFixed(2));
+    return {
+      items,
+      totalFaceValue,
+      totalQty,
+      autoSplit: false,
+    };
+  }
+
+  /**
    * 预创建未支付发票（auto_pay: false，绝对不扣钱，返回实时库存校验与精确实付金额）
+   * 支持单规格入参或 products 数组多规格组合下单（如 20 + 5 合并为一张账单）
    */
   async createInvoice({
     productId,
     packageId = null,
     value = null,
     quantity = 1,
+    products = null,
     balanceCurrency = "USD",
   }) {
-    const item = {
-      product_id: productId,
-      quantity: Number(quantity) || 1,
-    };
-    if (packageId) {
-      item.package_id = packageId;
-    } else if (value !== null && value !== undefined) {
-      item.value = Number(value);
+    let productItems = [];
+    if (Array.isArray(products) && products.length > 0) {
+      productItems = products.map((p) => {
+        const it = {
+          product_id: p.productId || p.product_id || productId,
+          quantity: Number(p.quantity) || 1,
+        };
+        if (p.packageId || p.package_id) {
+          it.package_id = p.packageId || p.package_id;
+        } else if (p.value !== null && p.value !== undefined) {
+          it.value = Number(p.value);
+        }
+        return it;
+      });
+    } else {
+      const item = {
+        product_id: productId,
+        quantity: Number(quantity) || 1,
+      };
+      if (packageId) {
+        item.package_id = packageId;
+      } else if (value !== null && value !== undefined) {
+        item.value = Number(value);
+      }
+      productItems = [item];
     }
 
     const res = await this._request("/invoices", {
       method: "POST",
       body: {
-        products: [item],
+        products: productItems,
         payment_method: "balance",
         balance_currency: String(balanceCurrency || "USD").toUpperCase(),
         auto_pay: false,
@@ -844,9 +981,12 @@ export class BitrefillClient {
         try {
           const det = await this.getOrder(os.id);
           const ri = det?.redemption_info || {};
+          const parsedFv = Number(det?.product?.value ?? os?.product?.value ?? 0);
           return {
             orderId: det?.id || os.id,
             productId: det?.product?.id || os?.product?.id || "",
+            faceValue: Number.isFinite(parsedFv) && parsedFv > 0 ? parsedFv : null,
+            currency: String(det?.product?.currency || os?.product?.currency || "").toUpperCase(),
             status: String(det?.status || os.status || "unknown").toLowerCase(),
             code: ri.code || "",
             link: ri.link || "",

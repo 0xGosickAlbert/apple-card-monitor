@@ -306,6 +306,7 @@ export class InventoryDB {
         pay_price_cny REAL,
         auto_stock_in INTEGER NOT NULL DEFAULT 0,
         stock_order_no TEXT NOT NULL DEFAULT '',
+        items_json TEXT NOT NULL DEFAULT '[]',
         order_ids_json TEXT NOT NULL DEFAULT '[]',
         cards_json TEXT NOT NULL DEFAULT '[]',
         error_msg TEXT NOT NULL DEFAULT '',
@@ -344,10 +345,13 @@ export class InventoryDB {
       this.db.exec(`ALTER TABLE cards ADD COLUMN order_no TEXT NOT NULL DEFAULT ''`);
     }
 
-    // 兼容存量旧表：若旧库 bitrefill_orders 缺少 account 字段，无痛自动迁移（默认账号1）
+    // 兼容存量旧表：若旧库 bitrefill_orders 缺少 account / items_json 字段，无痛自动迁移
     const bfCols = this.db.prepare(`PRAGMA table_info(bitrefill_orders)`).all();
     if (!bfCols.some((c) => c.name === "account")) {
       this.db.exec(`ALTER TABLE bitrefill_orders ADD COLUMN account INTEGER NOT NULL DEFAULT 1`);
+    }
+    if (!bfCols.some((c) => c.name === "items_json")) {
+      this.db.exec(`ALTER TABLE bitrefill_orders ADD COLUMN items_json TEXT NOT NULL DEFAULT '[]'`);
     }
 
     // 启动时从 SQLite 主库同步重建本地 CSV 台账（含历史记录完整明文卡密），方便直接在 NAS 文件管理查阅
@@ -1524,6 +1528,42 @@ export class InventoryDB {
 
   // ==================== Bitrefill 采购审计与幂等锁 ====================
 
+  _parseJsonArray(raw) {
+    try {
+      const parsed = JSON.parse(raw || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  _calcBitrefillCardCost(row, cards, cardFv) {
+    const qty = Math.max(1, Number(row.quantity || cards.length || 1));
+    const items = this._parseJsonArray(row.items_json);
+    const itemsTotal = items.reduce(
+      (s, it) => s + Number(it?.value || 0) * Math.max(1, Number(it?.quantity || 1)),
+      0
+    );
+    const cardsTotal = cards.reduce((s, c) => s + Number(c?.faceValue || 0), 0);
+    const totalFace =
+      itemsTotal > 0
+        ? itemsTotal
+        : cardsTotal > 0 && cards.every((c) => Number(c?.faceValue) > 0)
+          ? cardsTotal
+          : Number(row.face_value || 0) * qty;
+    const share = totalFace > 0 && Number(cardFv) > 0 ? Number(cardFv) / totalFace : 1 / qty;
+    const payDecimals = String(row.pay_currency || "").toUpperCase() === "BTC" ? 8 : 4;
+    const unitPay =
+      row.pay_price !== null && row.pay_price !== undefined
+        ? Number((Number(row.pay_price) * share).toFixed(payDecimals))
+        : null;
+    const unitCny =
+      row.pay_price_cny !== null && row.pay_price_cny !== undefined
+        ? Number((Number(row.pay_price_cny) * share).toFixed(2))
+        : null;
+    return { unitPay, unitCny };
+  }
+
   _rewriteBitrefillCsv() {
     if (!this.logsDir) return;
     try {
@@ -1533,42 +1573,29 @@ export class InventoryDB {
       let content = "\uFEFF" + csvLine(BITREFILL_CSV_HEADERS);
       for (const r of rows) {
         const sh = getShanghaiTimeParts(r.completed_at || r.paid_at || r.created_at);
-        const qty = Math.max(1, Number(r.quantity || 1));
-        const unitPay =
-          r.pay_price !== null && r.pay_price !== undefined
-            ? Number((Number(r.pay_price) / qty).toFixed(r.pay_currency === "BTC" ? 8 : 4))
-            : "";
-        const unitCny =
-          r.pay_price_cny !== null && r.pay_price_cny !== undefined
-            ? Number((Number(r.pay_price_cny) / qty).toFixed(2))
-            : "";
-        let cards = [];
-        try {
-          const parsed = JSON.parse(r.cards_json || "[]");
-          if (Array.isArray(parsed)) cards = parsed;
-        } catch {
-          cards = [];
-        }
+        const cards = this._parseJsonArray(r.cards_json);
 
         const deliveryLabel = r.auto_stock_in ? "采购并入库" : "默认直发";
         const statusLabel = BITREFILL_STATUS_LABEL[r.status] || r.status;
 
         if (cards.length > 0) {
           for (const c of cards) {
+            const cardFv = Number(c.faceValue) > 0 ? Number(c.faceValue) : Number(r.face_value);
+            const { unitPay, unitCny } = this._calcBitrefillCardCost(r, cards, cardFv);
             content += csvLine([
               sh.dateTime,
               sh.date,
               r.country,
               r.brand,
               r.product_name || r.product_id,
-              Number(r.face_value),
+              cardFv,
               r.currency,
               c.code || "",
               c.pin || "",
               c.link || "",
-              r.is_test ? 0 : unitPay,
+              r.is_test ? 0 : unitPay ?? "",
               r.is_test ? "FREE" : r.pay_currency || "",
-              r.is_test ? 0 : unitCny,
+              r.is_test ? 0 : unitCny ?? "",
               c.status === "delivered" ? "已出卡" : `${statusLabel}(${c.status || "异常"})`,
               deliveryLabel,
               r.is_test ? "是" : "否",
@@ -1636,6 +1663,7 @@ export class InventoryDB {
     faceValue,
     currency,
     quantity = 1,
+    items = [],
     payPrice = null,
     payCurrency = "",
     payPriceCny = null,
@@ -1651,6 +1679,7 @@ export class InventoryDB {
     const expiresAt = new Date(now + Math.max(30, Number(ttlSec) || 180) * 1000).toISOString();
     const code = confirmCode || this.generateConfirmCode();
     const accNo = Number(account) === 2 ? 2 : 1;
+    const itemsArr = Array.isArray(items) ? items : [];
 
     this.db
       .prepare(
@@ -1658,8 +1687,8 @@ export class InventoryDB {
           confirm_code, invoice_id, account, status, is_test, brand, country,
           product_id, product_name, face_value, currency, quantity,
           pay_price, pay_currency, pay_price_cny, auto_stock_in,
-          order_ids_json, cards_json, note, actor, chat_id, expires_at, created_at
-        ) VALUES (?, ?, ?, 'pending_confirm', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`
+          items_json, order_ids_json, cards_json, note, actor, chat_id, expires_at, created_at
+        ) VALUES (?, ?, ?, 'pending_confirm', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`
       )
       .run(
         code,
@@ -1677,6 +1706,7 @@ export class InventoryDB {
         String(payCurrency || ""),
         payPriceCny !== null && payPriceCny !== undefined ? Number(payPriceCny) : null,
         autoStockIn ? 1 : 0,
+        JSON.stringify(itemsArr),
         JSON.stringify(orderIds || []),
         String(note || ""),
         String(actor || ""),
@@ -1856,35 +1886,21 @@ export class InventoryDB {
     const orders = this.listBitrefillOrders({ limit: Math.min(100, limit) });
     const flat = [];
     for (const r of orders) {
-      const qty = Math.max(1, Number(r.quantity || 1));
-      const unitPay =
-        r.pay_price !== null && r.pay_price !== undefined
-          ? Number((Number(r.pay_price) / qty).toFixed(r.pay_currency === "BTC" ? 8 : 4))
-          : null;
-      const unitCny =
-        r.pay_price_cny !== null && r.pay_price_cny !== undefined
-          ? Number((Number(r.pay_price_cny) / qty).toFixed(2))
-          : null;
       const timeIso = r.completed_at || r.paid_at || r.created_at;
       const sh = getShanghaiTimeParts(timeIso);
-
-      let cards = [];
-      try {
-        const parsed = JSON.parse(r.cards_json || "[]");
-        if (Array.isArray(parsed)) cards = parsed;
-      } catch {
-        cards = [];
-      }
+      const cards = this._parseJsonArray(r.cards_json);
 
       if (cards.length > 0) {
         for (const c of cards) {
+          const cardFv = Number(c.faceValue) > 0 ? Number(c.faceValue) : Number(r.face_value);
+          const { unitPay, unitCny } = this._calcBitrefillCardCost(r, cards, cardFv);
           flat.push({
             time: sh.dateTime,
             account: Number(r.account || 1),
             country: r.country,
             brand: r.brand,
             productName: r.product_name || r.product_id,
-            faceValue: Number(r.face_value),
+            faceValue: cardFv,
             currency: r.currency,
             code: c.code || "",
             pin: c.pin || "",

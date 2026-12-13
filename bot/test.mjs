@@ -6,6 +6,7 @@ import { REPO_ROOT } from "./config.mjs";
 import { InventoryDB, getShanghaiTimeParts } from "./db.mjs";
 import { MonitorDataStore } from "./pricing.mjs";
 import { CommandEngine, stripAtPrefix } from "./commands.mjs";
+import { BitrefillClient } from "./bitrefill-client.mjs";
 import { parseWeChatPayload } from "./wechat-adapter.mjs";
 import { createBotRuntime } from "./server.mjs";
 
@@ -1364,6 +1365,243 @@ async function runTests() {
       assert.match(rBal2, /----Bitrefill 账户余额 \(账号2\)------/);
       assert.match(rBal2, /130\.00 USD/);
       assert.match(rBal2, /今日剩余限额: 8\/15 笔/);
+    });
+
+    await test("18. 组合面值一键采购（显式 5+20 / 5*2+20 / 倍乘 2套 / 自动拆单 25->20+5 / 按面值入库分摊）", async () => {
+      let comboInvoiceSeq = 0;
+      const comboCalls = [];
+      let mockUkUsed = 3; // 英国区剩余 2/5
+
+      const comboClient = Object.assign(Object.create(BitrefillClient.prototype), {
+        config: { apiKey: "mock_combo_key", maxQty: 10 },
+        isConfigured: () => true,
+        getAuthMode: () => "business_basic",
+        getBalance: async () => ({ balance: 500, currency: "USD", otherBalances: [] }),
+        getDailyPurchaseQuota: async ({ dailyLimit, productId, productDailyLimit }) => ({
+          limit: dailyLimit,
+          used: 2,
+          remaining: dailyLimit - 2,
+          nextRestoreAt: null,
+          nextRestoreCount: 0,
+          productQuota:
+            productId === "apple-united-kingdom" && productDailyLimit > 0
+              ? {
+                  productId,
+                  limit: productDailyLimit,
+                  used: mockUkUsed,
+                  remaining: Math.max(0, productDailyLimit - mockUkUsed),
+                  nextRestoreAt: null,
+                  nextRestoreCount: 0,
+                }
+              : null,
+        }),
+        resolveProduct: async ({ country }) => {
+          if (country === "GB") {
+            return {
+              id: "apple-united-kingdom",
+              name: "Apple United Kingdom",
+              country: "GB",
+              currency: "GBP",
+              inStock: true,
+              packages: [
+                { id: "gb<&>5", value: "5" },
+                { id: "gb<&>10", value: "10" },
+                { id: "gb<&>20", value: "20" },
+                { id: "gb<&>50", value: "50" },
+              ],
+              range: null,
+            };
+          }
+          return {
+            id: "apple-austria",
+            name: "Apple Austria",
+            country: "AT",
+            currency: "EUR",
+            inStock: true,
+            packages: [
+              { id: "at<&>10", value: "10" },
+              { id: "at<&>20", value: "20" },
+              { id: "at<&>50", value: "50" },
+            ],
+            range: null,
+          };
+        },
+        createInvoice: async ({ productId, packageId, quantity, products }) => {
+          comboInvoiceSeq++;
+          const lineItems =
+            Array.isArray(products) && products.length > 0
+              ? products
+              : [{ product_id: productId, package_id: packageId, quantity }];
+          comboCalls.push({ invoiceSeq: comboInvoiceSeq, lineItems });
+          const totalUnits = lineItems.reduce((s, it) => s + Number(it.quantity || 1), 0);
+          const totalFace = lineItems.reduce((s, it) => {
+            const fv = Number(String(it.package_id || it.packageId || "").split("<&>")[1] || it.value || 10);
+            return s + fv * Number(it.quantity || 1);
+          }, 0);
+          const usdPrice = Number((totalFace * 1.2).toFixed(2));
+          const orders = [];
+          let ordSeq = 0;
+          for (const it of lineItems) {
+            const pid = it.product_id || it.productId || productId;
+            const pkg = it.package_id || it.packageId || "";
+            const fv = Number(String(pkg).split("<&>")[1] || it.value || 10);
+            for (let q = 0; q < Number(it.quantity || 1); q++) {
+              ordSeq++;
+              orders.push({
+                id: `ord_cmb_${comboInvoiceSeq}_${ordSeq}`,
+                status: "created",
+                product: { id: pid, value: String(fv) },
+              });
+            }
+          }
+          assert.equal(orders.length, totalUnits);
+          return {
+            id: `inv_combo_${comboInvoiceSeq}`,
+            status: "unpaid",
+            payment: { method: "balance", currency: "USD", price: usdPrice, price_usd: usdPrice },
+            orders,
+          };
+        },
+        payInvoice: async (invoiceId) => ({
+          id: invoiceId,
+          status: "complete",
+          orders: [],
+        }),
+        waitAndFetchOrders: async (invoiceId) => {
+          const seqNo = Number(invoiceId.split("_").pop());
+          const found = comboCalls.find((c) => c.invoiceSeq === seqNo);
+          const cards = [];
+          let idx = 0;
+          for (const it of found.lineItems) {
+            const pid = it.product_id || it.productId || "";
+            const pkg = it.package_id || it.packageId || "";
+            const fv = Number(String(pkg).split("<&>")[1] || it.value || 10);
+            const cur = String(pid).includes("united-kingdom") ? "GBP" : "EUR";
+            for (let q = 0; q < Number(it.quantity || 1); q++) {
+              idx++;
+              cards.push({
+                orderId: `ord_cmb_${seqNo}_${idx}`,
+                productId: pid,
+                faceValue: fv,
+                currency: cur,
+                status: "delivered",
+                code: `CODE-${fv}-${seqNo}-${idx}`,
+                link: "",
+                pin: "",
+                instructions: "",
+                deliveredTime: new Date().toISOString(),
+                error: "",
+              });
+            }
+          }
+          return { invoice: { id: invoiceId, status: "complete" }, cards };
+        },
+      });
+
+      const comboEngine = new CommandEngine({
+        db,
+        monitorStore,
+        bitrefillClient: comboClient,
+        config: {
+          ...config,
+          bitrefill: {
+            buyAdmins: ["Guldan-Warlock"],
+            buyAllowedGroups: ["Card库存管理"],
+            buyGroupOnly: true,
+            maxQty: 6,
+            maxAmountUsd: 500,
+            dailyLimit: 25,
+            ukDailyLimit: 5,
+            confirmTtlSec: 180,
+          },
+        },
+      });
+
+      // (a) 显式组合 5+20（英国区剩2张刚好放行，1次合单预下单，1次确认出双面值卡密与带面值复制气泡）
+      const prep1 = await comboEngine.handleMessageEx({
+        text: "@小六机器人 采购 GB 5+20",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(prep1.replies[0], /----Bitrefill 采购确认单------/);
+      assert.match(prep1.replies[0], /Apple United Kingdom 25 GBP \[20×1\+5×1\] × 共2张/);
+      assert.equal(comboCalls[0].lineItems.length, 2);
+
+      const done1 = await comboEngine.handleMessageEx({
+        text: `@小六机器人 ${prep1.replies[1]}`,
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(done1.replies[0], /----Bitrefill 采购成功------/);
+      assert.match(done1.replies[0], /1\. \[20 GBP\] 卡密: CODE-20-1-1/);
+      assert.match(done1.replies[0], /2\. \[5 GBP\] 卡密: CODE-5-1-2/);
+      assert.equal(done1.replies[1], "[20 GBP] CODE-20-1-1\n[5 GBP] CODE-5-1-2");
+
+      // (b) 英国区剩 2 张时发起 3 张组合 (5+10+20) 应被 UK 限额拦截且不创建账单
+      const prevCalls = comboCalls.length;
+      const ukBlock = await comboEngine.handleMessage({
+        text: "@小六机器人 采购 GB 5+10+20",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.equal(comboCalls.length, prevCalls);
+      assert.match(ukBlock, /----英国区今日限额不足------/);
+      assert.match(ukBlock, /本单需 3 张/);
+
+      // (c) 单面值无档位智能自动拆单：GB 25 -> 20×1+5×1
+      const prepSplit = await comboEngine.handleMessageEx({
+        text: "@小六机器人 采购 GB 25",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(prepSplit.replies[0], /Apple United Kingdom 25 GBP \[自动拆单 20×1\+5×1\] × 共2张/);
+      assert.match(prepSplit.replies[0], /拆单说明: 目标面值无单档位，已自动匹配最少张数组合/);
+
+      // (d) 组合+倍乘+入库 (AT 10+20 2套 入库)：共4张(20×2 + 10×2)，分别按 20 EUR 和 10 EUR 分组入库并按面值分摊成本
+      const beforeAt10 = db.listCards({ country: "AT", faceValue: 10, status: "available" }).length;
+      const beforeAt20 = db.listCards({ country: "AT", faceValue: 20, status: "available" }).length;
+      const prepAt = await comboEngine.handleMessageEx({
+        text: "@小六机器人 采购 AT 10 + 20 2套 入库",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(prepAt.replies[0], /Apple Austria 60 EUR \[20×2\+10×2\] × 共4张/);
+      assert.match(prepAt.replies[0], /交付模式: 买后自动入库/);
+
+      const doneAt = await comboEngine.handleMessageEx({
+        text: `@小六机器人 ${prepAt.replies[1]}`,
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(doneAt.replies[0], /已自动入库 \(LK\d{12} \/ LK\d{12}\)/);
+      const afterAt10 = db.listCards({ country: "AT", faceValue: 10, status: "available" }).length;
+      const afterAt20 = db.listCards({ country: "AT", faceValue: 20, status: "available" }).length;
+      assert.equal(afterAt10 - beforeAt10, 2, "10 EUR 应入库 2 张");
+      assert.equal(afterAt20 - beforeAt20, 2, "20 EUR 应入库 2 张");
+
+      // 验证 CSV 与管理表按各自面值精确分摊单卡成本（20 EUR 单卡成本应为 10 EUR 的 2 倍）
+      const flatCodes = db.listBitrefillCodeRecords({ limit: 20 });
+      const recAt20 = flatCodes.find((r) => r.code === "CODE-20-3-1");
+      const recAt10 = flatCodes.find((r) => r.code === "CODE-10-3-3");
+      assert.equal(recAt20.faceValue, 20);
+      assert.equal(recAt10.faceValue, 10);
+      assert.equal(recAt20.unitPay, 24);
+      assert.equal(recAt10.unitPay, 12);
+
+      // (e) 连写组合 + 乘号：采购GB5*2+20
+      const prepGlue = await comboEngine.handleMessageEx({
+        text: "@小六机器人 采购GB5*2+20",
+        chatId: "Card库存管理",
+        senderName: "Guldan-Warlock",
+        isGroup: true,
+      });
+      assert.match(prepGlue.replies[0], /Apple United Kingdom 30 GBP \[20×1\+5×2\] × 共3张/);
     });
 
     console.log(`\n🎉 全部 ${passed} 项端到端自测通过！`);

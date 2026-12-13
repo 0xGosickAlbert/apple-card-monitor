@@ -116,9 +116,27 @@ function tokenizeCommandLine(firstLine) {
   let line = String(firstLine || "").trim();
   if (!line) return [];
 
+  // 采购指令中允许 "5+20" / "5*2+20" 作为组合面值整体；非面值处的 "+" 仍兼容当空格分隔
+  const isBuyLine =
+    /^(?:采购-[12]|买卡-[12]|代买-[12]|买-[12]|bf买-[12]|采购|买卡|代买|买|bf买)(?:$|\s|[+＋]|[A-Za-z])/iu.test(
+      line
+    );
+  if (isBuyLine) {
+    line = line.replace(/[+＋](?=\s*\d+(?:\.\d+)?[张个件套组份])/gu, " ");
+    while (/(\d)\s*[+＋]\s*(\d)/.test(line)) {
+      const next = line.replace(
+        /(\d)\s*[+＋]\s*(\d+(?:\.\d+)?(?:[*×x]\d+)?)(?![张个件套组份])/gu,
+        "$1+$2"
+      );
+      if (next === line) break;
+      line = next;
+    }
+    line = line.replace(/(?<!\d)[+＋]|[+＋](?!\d)/g, " ");
+  }
+
   // 兼容用户输入 "+" 作为分隔符，例如 "入库+AT+10+XXXX" 或 "出库+GB+20"
   const rawParts = line
-    .split(/[\s+＋]+/)
+    .split(isBuyLine ? /\s+/ : /[\s+＋]+/)
     .map((s) => s.trim())
     .filter(Boolean);
 
@@ -126,16 +144,16 @@ function tokenizeCommandLine(firstLine) {
   for (let i = 0; i < rawParts.length; i++) {
     const tk = rawParts[i];
 
-    // 首 token 连写指令+国家，例如 "入库AT" / "出库GB" / "查询AT" / "查价IE" / "采购AT10" / "采购-2GB20"
+    // 首 token 连写指令+国家，例如 "入库AT" / "出库GB" / "查询AT" / "查价IE" / "采购AT10" / "采购GB5+20"
     if (i === 0) {
       const cmdGlue = tk.match(
-        /^(入库|加卡|录卡|进货|出库|提取|取卡|发卡|提卡|查询|库存|查库存|查价|报价|统计|查单|退回|作废|采购-[12]|买卡-[12]|代买-[12]|买-[12]|采购|买卡|代买|买)([A-Za-z]{2,}(?:\d+(?:\.\d+)?)?)$/u
+        /^(入库|加卡|录卡|进货|出库|提取|取卡|发卡|提卡|查询|库存|查库存|查价|报价|统计|查单|退回|作废|采购-[12]|买卡-[12]|代买-[12]|买-[12]|采购|买卡|代买|买)([A-Za-z]{2,}(?:\d+(?:\.\d+)?(?:[*×x]\d+)?(?:[+＋]\d+(?:\.\d+)?(?:[*×x]\d+)?)*)?)?$/iu
       );
-      if (cmdGlue) {
+      if (cmdGlue && cmdGlue[2]) {
         out.push(cmdGlue[1]);
         const rest = cmdGlue[2];
-        const countryNum = rest.match(/^([A-Za-z]{2,3})(\d+(?:\.\d+)?)$/);
-        if (countryNum && resolveCountry(countryNum[1])) {
+        const countryNum = rest.match(/^([A-Za-z]{2,3})(.+)$/);
+        if (countryNum && /^\d/.test(countryNum[2]) && resolveCountry(countryNum[1])) {
           out.push(countryNum[1], countryNum[2]);
         } else {
           out.push(rest);
@@ -144,7 +162,7 @@ function tokenizeCommandLine(firstLine) {
       }
     }
 
-    // 前置参数位兼容国家+面值连写，如 "AT10"、"GB20"、"IE50"（排除 LK12位订单号、长卡密以及查单/退回/作废/确认/查买指令）
+    // 前置参数位兼容国家+面值连写，如 "AT10"、"GB20"、"GB5+20"（排除 LK12位订单号、长卡密及确认/查单类指令）
     const cmd0 = out[0] || "";
     const allowCountryFaceSplit =
       ![
@@ -170,7 +188,7 @@ function tokenizeCommandLine(firstLine) {
         "bf订单",
       ].includes(cmd0);
     if (allowCountryFaceSplit && out.length >= 1 && out.length <= 2 && !/^LK\d{12}$/i.test(tk)) {
-      const cn = tk.match(/^([A-Za-z]{2,3})(\d{1,6}(?:\.\d{1,2})?)$/);
+      const cn = tk.match(/^([A-Za-z]{2,3})(\d{1,6}(?:\.\d{1,2})?(?:[*×x]\d+)?(?:[+＋]\d+(?:\.\d+)?(?:[*×x]\d+)?)*)$/u);
       if (cn && resolveCountry(cn[1])) {
         out.push(cn[1], cn[2]);
         continue;
@@ -207,14 +225,52 @@ function parseCostToken(token, cnyRate) {
 }
 
 /**
- * 解析数量标记，如：2 / 2张 / x2 / *2
+ * 解析数量标记，如：2 / 2张 / x2 / *2 / 2套
  */
 function parseQtyToken(token) {
   const s = String(token || "").trim();
-  const m = s.match(/^(?:[xX*×])?(\d+)(?:张|个|件)?$/);
+  const m = s.match(/^(?:[xX*×])?(\d+)(?:张|个|件|套|组|份)?$/);
   if (!m) return null;
   const n = Number(m[1]);
   return Number.isInteger(n) && n >= 1 && n <= 100 ? n : null;
+}
+
+/**
+ * 解析单个或组合面值 Token：
+ * - 单面值: "10" / "20GBP" -> { faceValues: [10], hasExplicitCombo: false }
+ * - 组合面值: "5+20" / "5+5+20" / "5*2+20" -> { faceValues: [5, 5, 20], hasExplicitCombo: true }
+ */
+function parseComboFaceValuesToken(token) {
+  const s = String(token || "").trim();
+  if (!s) return null;
+  const parts = s
+    .split(/[+＋]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (!parts.length) return null;
+
+  const faceValues = [];
+  let hasExplicitMul = false;
+  for (const part of parts) {
+    const mulMatch = part.match(/^(.+?)[*×x](\d+)$/iu);
+    if (mulMatch) {
+      const fv = parseFaceValueToken(mulMatch[1]);
+      const cnt = Number(mulMatch[2]);
+      if (!fv || !Number.isInteger(cnt) || cnt < 1 || cnt > 20) return null;
+      if (cnt > 1) hasExplicitMul = true;
+      for (let i = 0; i < cnt; i++) faceValues.push(fv);
+    } else {
+      const fv = parseFaceValueToken(part);
+      if (!fv) return null;
+      faceValues.push(fv);
+    }
+    if (faceValues.length > 40) return null;
+  }
+
+  return {
+    faceValues,
+    hasExplicitCombo: parts.length > 1 || hasExplicitMul,
+  };
 }
 
 /**
@@ -253,6 +309,8 @@ function buildHelpText(defaultMargin, feePct) {
     "Bitrefill 采购 (仅指定群内店主 @机器人 可用):",
     "  余额 / 余额-1 / 余额-2",
     "  采购-1 AT 10 [数量] [入库]  (账号1，可简写「采购」)",
+    "  采购 GB 5+20 [套数] [入库]  (多面值合单一键采购)",
+    "  采购 GB 25  (无单档位自动拆成 20+5 合单采购)",
     "  采购-2 GB 20 [数量] [入库]  (账号2)",
     "  采购 测试 10  (免费测试卡演练)",
     "  确认 <4位码>  |  取消 <4位码>  |  查买 [单号]",
@@ -1679,6 +1737,137 @@ export class CommandEngine {
     }
   }
 
+  _parseOrderItems(orderRec) {
+    if (!orderRec) return [];
+    if (Array.isArray(orderRec.items)) return orderRec.items;
+    try {
+      const parsed = JSON.parse(orderRec.items_json || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  _formatBitrefillSpec({
+    productName = "",
+    productId = "",
+    faceValue = 0,
+    currency = "",
+    quantity = 1,
+    items = [],
+    autoSplit = false,
+    isTest = false,
+  }) {
+    const label = `${isTest ? "[测试] " : ""}${productName || productId}`;
+    const itemList = Array.isArray(items) ? items : [];
+    const totalQty = Math.max(1, Number(quantity || 1));
+    if (itemList.length > 1) {
+      const comboText = itemList
+        .map((it) => `${formatFaceValue(it.value)}×${Math.max(1, Number(it.quantity || 1))}`)
+        .join("+");
+      const totalFv = itemList.reduce(
+        (s, it) => s + Number(it.value || 0) * Math.max(1, Number(it.quantity || 1)),
+        0
+      );
+      const tag = autoSplit ? `自动拆单 ${comboText}` : comboText;
+      return `${label} ${formatFaceValue(totalFv)} ${currency} [${tag}] × 共${totalQty}张`;
+    }
+    return `${label} ${formatFaceValue(faceValue)} ${currency} × ${totalQty}张`;
+  }
+
+  _buildBitrefillInvoicePayload(product, combo) {
+    if (combo.items.length === 1) {
+      const d = combo.items[0];
+      return {
+        productId: product.id,
+        packageId: d.packageId,
+        value: d.packageId ? null : d.value,
+        quantity: d.quantity,
+        balanceCurrency: "USD",
+      };
+    }
+    return {
+      productId: product.id,
+      products: combo.items.map((it) => ({
+        productId: product.id,
+        packageId: it.packageId || null,
+        value: it.packageId ? null : it.value,
+        quantity: it.quantity,
+      })),
+      balanceCurrency: "USD",
+    };
+  }
+
+  _matchBitrefillCombo(client, product, faceValues, { repeat = 1, maxQty = 5, allowAutoSplit = true } = {}) {
+    if (typeof client.matchDenominationCombo === "function") {
+      return client.matchDenominationCombo(product, faceValues, {
+        repeat,
+        maxQty,
+        allowAutoSplit,
+      });
+    }
+    if (faceValues.length > 1) {
+      throw new Error("当前 Bitrefill 客户端暂不支持多面值组合下单");
+    }
+    const denom = client.matchDenomination(product, faceValues[0]);
+    return {
+      items: [{ ...denom, quantity: repeat }],
+      totalFaceValue: Number((faceValues[0] * repeat).toFixed(2)),
+      totalQty: repeat,
+      autoSplit: false,
+    };
+  }
+
+  _splitDeliveredCardsIntoStock(orderRec, delivered, { actor, chatId }) {
+    const payCny =
+      orderRec.pay_price_cny !== null && orderRec.pay_price_cny !== undefined
+        ? Number(orderRec.pay_price_cny)
+        : null;
+    const totalFaceAll = delivered.reduce((s, c) => {
+      const fv = Number(c.faceValue) > 0 ? Number(c.faceValue) : Number(orderRec.face_value);
+      return s + (fv > 0 ? fv : 0);
+    }, 0);
+
+    // 按卡面值分组分别入库，避免组合面值串库
+    const groups = new Map();
+    for (const c of delivered) {
+      const codeVal = c.code || c.link;
+      if (!codeVal) continue;
+      const fv = Number(c.faceValue) > 0 ? Number(c.faceValue) : Number(orderRec.face_value);
+      const key = String(fv);
+      if (!groups.has(key)) groups.set(key, { fv, codes: [] });
+      groups.get(key).codes.push(codeVal);
+    }
+
+    const orderNos = [];
+    const sortedGroups = [...groups.values()].sort((a, b) => b.fv - a.fv);
+    for (const g of sortedGroups) {
+      let unitCost = null;
+      if (payCny !== null && g.codes.length > 0) {
+        if (sortedGroups.length === 1) {
+          unitCost = Number((payCny / Math.max(1, orderRec.quantity)).toFixed(2));
+        } else if (totalFaceAll > 0) {
+          const groupShareCny = payCny * ((g.fv * g.codes.length) / totalFaceAll);
+          unitCost = Number((groupShareCny / g.codes.length).toFixed(2));
+        }
+      }
+      const addRes = this.db.addCards({
+        brand: orderRec.brand,
+        country: orderRec.country,
+        faceValue: g.fv,
+        currency: orderRec.currency,
+        codes: g.codes,
+        costCny: unitCost,
+        source: "Bitrefill-API",
+        note: `BF:${orderRec.invoice_id.slice(0, 8)}${orderRec.note ? ` ${orderRec.note}` : ""}`,
+        actor: actor || orderRec.actor,
+        chatId: chatId || orderRec.chat_id,
+      });
+      if (addRes.orderNo) orderNos.push(addRes.orderNo);
+    }
+    return orderNos.join(" / ");
+  }
+
   async handleBitrefillPrepare({ tokens, actor, chatId, account = 1 }) {
     const accNo = Number(account) === 2 ? 2 : 1;
     const client = this._getBitrefillClient(accNo);
@@ -1695,9 +1884,11 @@ export class CommandEngine {
         "----采购格式说明------",
         "#默认 Apple 系列 · 默认直发(不入库)",
         SEP,
-        "格式: 采购-1 / 采购-2 [品牌] <国家> <面值> [数量] [入库]",
+        "格式: 采购-1 / 采购-2 [品牌] <国家> <面值或组合> [数量/套数] [入库]",
         "示例: 采购-1 AT 10  (账号1，可简写「采购 AT 10」)",
-        "示例: 采购-2 GB 20  (账号2)",
+        "示例: 采购 GB 5+20  (多面值合单一键采购)",
+        "示例: 采购 GB 25  (无单档位自动拆成 20+5)",
+        "示例: 采购-2 GB 5+20 2套  (账号2，整套买2组)",
         "示例: 买 GB 20 2张",
         "示例: 采购 ps US 50",
         "示例: 采购 AT 10 入库 (买完顺便入库存)",
@@ -1734,7 +1925,7 @@ export class CommandEngine {
       brand = ext.brand;
       rest = ext.rest;
       if (rest.length < 2) {
-        return "----采购格式错误------\n请至少提供国家缩写与面值，示例: 采购 AT 10 或 采购 测试 10";
+        return "----采购格式错误------\n请至少提供国家缩写与面值，示例: 采购 AT 10、采购 GB 5+20 或 采购 测试 10";
       }
       country = resolveCountry(rest[0]);
       if (!country) {
@@ -1743,18 +1934,24 @@ export class CommandEngine {
       rest = rest.slice(1);
     }
 
-    const faceValue = rest.length > 0 ? parseFaceValueToken(rest[0]) : isTest ? 10 : null;
-    if (!faceValue) {
-      return `----采购失败------\n无法识别面值「${rest[0] || ""}」(示例: 10 / 20 / 50 / 100)`;
+    const rawFaceToken = rest.length > 0 ? rest[0] : "";
+    const parsedFace =
+      rest.length > 0
+        ? parseComboFaceValuesToken(rawFaceToken)
+        : isTest
+          ? { faceValues: [10], hasExplicitCombo: false }
+          : null;
+    if (!parsedFace) {
+      return `----采购失败------\n无法识别面值「${rawFaceToken}」(示例: 10 / 20 / 5+20 / 5*2+20)`;
     }
 
-    let quantity = 1;
+    let repeat = 1;
     const noteParts = [];
     for (const tk of rest.slice(1)) {
-      if (quantity === 1 && noteParts.length === 0) {
+      if (repeat === 1 && noteParts.length === 0) {
         const q = parseQtyToken(tk);
         if (q) {
-          quantity = q;
+          repeat = q;
           continue;
         }
       }
@@ -1763,8 +1960,9 @@ export class CommandEngine {
     const note = noteParts.join(" ").trim();
 
     const maxQty = this.config.bitrefill?.maxQty || 5;
-    if (quantity > maxQty) {
-      return `----超过单笔张数上限------\n单次最多采购 ${maxQty} 张（当前请求 ${quantity} 张），如需调高请改 BITREFILL_MAX_QTY。`;
+    if (parsedFace.faceValues.length * repeat > maxQty) {
+      const totalReq = parsedFace.faceValues.length * repeat;
+      return `----超过单笔张数上限------\n单次最多采购 ${maxQty} 张（当前组合共 ${totalReq} 张），如需调高请改 BITREFILL_MAX_QTY。`;
     }
 
     try {
@@ -1773,16 +1971,38 @@ export class CommandEngine {
         return `----Bitrefill 当前缺货${accTag}------\n${product.name} 目前无库存，请稍后再试。`;
       }
 
-      const denom = client.matchDenomination(product, faceValue);
+      const combo = this._matchBitrefillCombo(client, product, parsedFace.faceValues, {
+        repeat,
+        maxQty,
+        allowAutoSplit: !isTest,
+      });
+      const quantity = combo.totalQty;
+      const isMultiItems = combo.items.length > 1;
+      const storedFaceValue = isMultiItems ? combo.totalFaceValue : combo.items[0].value;
+      const specLine = `#${this._formatBitrefillSpec({
+        productName: product.name,
+        productId: product.id,
+        faceValue: storedFaceValue,
+        currency: product.currency,
+        quantity,
+        items: combo.items,
+        autoSplit: combo.autoSplit,
+      })}`;
+
+      if (quantity > maxQty) {
+        return `----超过单笔张数上限------\n单次最多采购 ${maxQty} 张（当前${combo.autoSplit ? "自动拆单后" : "组合"}共需 ${quantity} 张），如需调高请改 BITREFILL_MAX_QTY。`;
+      }
+
       const dailyLimit = this._getAccountDailyLimit(accNo);
       const ukDailyLimit = this._getUkDailyLimit();
       const isUkApple = this._isUkAppleItem(brand, product.country, isTest);
 
       const otherAcc = accNo === 1 ? 2 : 1;
       const otherClient = this._getBitrefillClient(otherAcc);
+      const faceCmdPart = rawFaceToken || formatFaceValue(storedFaceValue);
       const canSwitchHint =
         otherClient && typeof otherClient.isConfigured === "function" && otherClient.isConfigured()
-          ? `提示: 可改用「采购-${otherAcc} ${product.country} ${formatFaceValue(faceValue)}${quantity > 1 ? ` ${quantity}` : ""}」切换账号${otherAcc}`
+          ? `提示: 可改用「采购-${otherAcc} ${product.country} ${faceCmdPart}${repeat > 1 ? ` ${repeat}` : ""}」切换账号${otherAcc}`
           : null;
 
       let invoice = null;
@@ -1800,7 +2020,9 @@ export class CommandEngine {
               .catch(() => null)
           : Promise.resolve(null);
 
-      // 英国区 Apple 先查 24h 专项限额(5张)与总限额(25/15张)：超限时直接拦截并给出恢复时间，不触发 Bitrefill 报错
+      const invoicePayload = this._buildBitrefillInvoicePayload(product, combo);
+
+      // 英国区 Apple 先查 24h 专项限额(5张)与总限额(25/15张)：按组合总张数检查，超限时直接拦截并给出恢复时间
       if (isUkApple) {
         [balanceInfo, quotaInfo] = await Promise.all([
           client.getBalance({ maxAgeMs: 15000, preferredCurrency: "USD" }).catch(() => null),
@@ -1811,7 +2033,7 @@ export class CommandEngine {
         if (ukQuota && ukQuota.remaining < quantity) {
           return [
             `----英国区今日限额不足${accTag}------`,
-            `#${product.name} ${formatFaceValue(faceValue)} ${product.currency} × ${quantity}张`,
+            specLine,
             SEP,
             `英国区今日剩余: ${ukQuota.remaining}/${ukQuota.limit} 张 (本单需 ${quantity} 张)`,
             ukQuota.nextRestoreAt
@@ -1832,7 +2054,7 @@ export class CommandEngine {
         if (quotaInfo && quotaInfo.remaining < quantity) {
           return [
             `----今日总限额不足${accTag}------`,
-            `#${product.name} ${formatFaceValue(faceValue)} ${product.currency} × ${quantity}张`,
+            specLine,
             SEP,
             `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔 (本单需 ${quantity} 笔)`,
             quotaInfo.nextRestoreAt
@@ -1847,23 +2069,11 @@ export class CommandEngine {
             .join("\n");
         }
 
-        invoice = await client.createInvoice({
-          productId: product.id,
-          packageId: denom.packageId,
-          value: denom.packageId ? null : denom.value,
-          quantity,
-          balanceCurrency: "USD",
-        });
+        invoice = await client.createInvoice(invoicePayload);
       } else {
         // 非英国区：预下单（auto_pay: false，不扣钱）、USD 余额查询与 24h 滚动总限额三路并发，零额外耗时
         [invoice, balanceInfo, quotaInfo] = await Promise.all([
-          client.createInvoice({
-            productId: product.id,
-            packageId: denom.packageId,
-            value: denom.packageId ? null : denom.value,
-            quantity,
-            balanceCurrency: "USD",
-          }),
+          client.createInvoice(invoicePayload),
           client.getBalance({ maxAgeMs: 15000, preferredCurrency: "USD" }).catch(() => null),
           fetchQuota(),
         ]);
@@ -1875,7 +2085,7 @@ export class CommandEngine {
       const { estUsd, estCny } = this._estimateUsdAndCny({
         payPrice,
         payCurrency,
-        faceValue: faceValue * quantity,
+        faceValue: combo.totalFaceValue,
         faceCurrency: product.currency,
       });
 
@@ -1884,7 +2094,7 @@ export class CommandEngine {
       if (!isTest && estUsd !== null && estUsd > maxAmountUsd) {
         return [
           "----超过单笔金额上限------",
-          `#${product.name} ${formatFaceValue(faceValue)} ${product.currency} × ${quantity}张`,
+          specLine,
           SEP,
           `预估实付: ${formatPayAmount(payPrice, payCurrency)} (约 $${money(estUsd)})`,
           `当前上限: $${money(maxAmountUsd)} (已拦截，未扣款)`,
@@ -1934,9 +2144,10 @@ export class CommandEngine {
         country: product.country,
         productId: product.id,
         productName: product.name,
-        faceValue,
+        faceValue: storedFaceValue,
         currency: product.currency,
         quantity,
+        items: combo.items,
         payPrice,
         payCurrency,
         payPriceCny: estCny,
@@ -1954,8 +2165,9 @@ export class CommandEngine {
         isTest
           ? `----Bitrefill 测试预下单${accTag}------`
           : `----Bitrefill 采购确认单${accTag}------`,
-        `#${product.name} ${formatFaceValue(faceValue)} ${product.currency} × ${quantity}张`,
+        specLine,
         SEP,
+        combo.autoSplit ? "拆单说明: 目标面值无单档位，已自动匹配最少张数组合" : null,
         showAccLine ? `采购账号: 账号${accNo} (24h限额${dailyLimit}笔)` : null,
         `实付金额: ${isTest ? "0 (免费测试卡)" : `${formatPayAmount(payPrice, payCurrency)}${estCny !== null ? ` (约 ¥${money(estCny)})` : ""}`}`,
         balanceInfo
@@ -2001,20 +2213,36 @@ export class CommandEngine {
   ) {
     const delivered = cards.filter((c) => c.status === "delivered");
     const failed = cards.filter((c) => c.status !== "delivered");
+    const items = this._parseOrderItems(record);
+    const distinctFaces = new Set([
+      ...items.map((it) => Number(it?.value)).filter((n) => n > 0),
+      ...cards.map((c) => Number(c?.faceValue)).filter((n) => n > 0),
+    ]);
+    const isMultiDenom = items.length > 1 || distinctFaces.size > 1;
 
     const lines = [
       header,
-      `#${record.is_test ? "[测试] " : ""}${record.product_name || record.product_id} ${formatFaceValue(record.face_value)} ${record.currency} × ${record.quantity}张`,
+      `#${this._formatBitrefillSpec({
+        productName: record.product_name,
+        productId: record.product_id,
+        faceValue: record.face_value,
+        currency: record.currency,
+        quantity: record.quantity,
+        items,
+        isTest: Boolean(record.is_test),
+      })}`,
       SEP,
     ];
 
     if (delivered.length > 0) {
       delivered.forEach((c, idx) => {
         const prefix = delivered.length > 1 ? `${idx + 1}. ` : "";
-        if (c.code) lines.push(`${prefix}卡密: ${c.code}`);
-        if (c.pin) lines.push(`${prefix}PIN: ${c.pin}`);
-        if (c.link) lines.push(`${prefix}链接: ${c.link}`);
-        if (!c.code && !c.link) lines.push(`${prefix}状态: 已发货(订单 ${c.orderId})`);
+        const cardFv = Number(c.faceValue) > 0 ? Number(c.faceValue) : Number(record.face_value);
+        const fvBadge = isMultiDenom && cardFv > 0 ? `[${formatFaceValue(cardFv)} ${record.currency}] ` : "";
+        if (c.code) lines.push(`${prefix}${fvBadge}卡密: ${c.code}`);
+        if (c.pin) lines.push(`${prefix}${fvBadge}PIN: ${c.pin}`);
+        if (c.link) lines.push(`${prefix}${fvBadge}链接: ${c.link}`);
+        if (!c.code && !c.link) lines.push(`${prefix}${fvBadge}状态: 已发货(订单 ${c.orderId})`);
       });
     }
 
@@ -2022,7 +2250,8 @@ export class CommandEngine {
       lines.push(SEP);
       for (const f of failed) {
         const reason = f.error ? ` (${f.error})` : "";
-        lines.push(`异常子单 ${f.orderId}: ${f.status}${reason}`);
+        const fFv = Number(f.faceValue) > 0 ? `[${formatFaceValue(f.faceValue)} ${record.currency}] ` : "";
+        lines.push(`异常子单 ${fFv}${f.orderId}: ${f.status}${reason}`);
       }
     }
 
@@ -2116,7 +2345,14 @@ export class CommandEngine {
       });
       return [
         `----Bitrefill 扣款失败${accTag}------`,
-        `#${orderRec.product_name || orderRec.product_id} ${formatFaceValue(orderRec.face_value)} ${orderRec.currency} × ${orderRec.quantity}张`,
+        `#${this._formatBitrefillSpec({
+          productName: orderRec.product_name,
+          productId: orderRec.product_id,
+          faceValue: orderRec.face_value,
+          currency: orderRec.currency,
+          quantity: orderRec.quantity,
+          items: this._parseOrderItems(orderRec),
+        })}`,
         SEP,
         `失败原因: ${err.message}`,
         `账单ID: ${orderRec.invoice_id}`,
@@ -2172,29 +2408,10 @@ export class CommandEngine {
         finalStatus = "partial";
       }
 
-      // 如显式指定「入库」，把成功拿到 code 的非测试卡自动录入库存（幂等防重）
+      // 如显式指定「入库」，按每张卡实际面值分别入库（并按面值比例分摊成本，幂等防重）
       let stockOrderNo = orderRec.stock_order_no || "";
       if (orderRec.auto_stock_in && !orderRec.is_test && !stockOrderNo && delivered.length > 0) {
-        const plainCodes = delivered.map((c) => c.code || c.link).filter(Boolean);
-        if (plainCodes.length > 0) {
-          const perCostCny =
-            orderRec.pay_price_cny !== null && orderRec.pay_price_cny !== undefined
-              ? Number((Number(orderRec.pay_price_cny) / Math.max(1, orderRec.quantity)).toFixed(2))
-              : null;
-          const addRes = this.db.addCards({
-            brand: orderRec.brand,
-            country: orderRec.country,
-            faceValue: orderRec.face_value,
-            currency: orderRec.currency,
-            codes: plainCodes,
-            costCny: perCostCny,
-            source: "Bitrefill-API",
-            note: `BF:${orderRec.invoice_id.slice(0, 8)}${orderRec.note ? ` ${orderRec.note}` : ""}`,
-            actor: actor || orderRec.actor,
-            chatId: chatId || orderRec.chat_id,
-          });
-          stockOrderNo = addRes.orderNo || "";
-        }
+        stockOrderNo = this._splitDeliveredCardsIntoStock(orderRec, delivered, { actor, chatId });
       }
 
       const errSummary =
@@ -2254,7 +2471,21 @@ export class CommandEngine {
         quotaInfo: postQuotaInfo,
         showPostStats,
       });
-      const pureCodes = delivered.map((c) => c.code || c.link).filter(Boolean);
+      const orderItems = this._parseOrderItems(updated || orderRec);
+      const distinctFaces = new Set([
+        ...orderItems.map((it) => Number(it?.value)).filter((n) => n > 0),
+        ...delivered.map((c) => Number(c?.faceValue)).filter((n) => n > 0),
+      ]);
+      const isMultiDenom = orderItems.length > 1 || distinctFaces.size > 1;
+      const pureCodes = delivered
+        .map((c) => {
+          const val = c.code || c.link;
+          if (!val) return "";
+          if (!isMultiDenom) return val;
+          const fv = Number(c.faceValue) > 0 ? Number(c.faceValue) : Number(orderRec.face_value);
+          return fv > 0 ? `[${formatFaceValue(fv)} ${orderRec.currency}] ${val}` : val;
+        })
+        .filter(Boolean);
       if (pureCodes.length > 0) {
         return {
           text: mainText,
@@ -2293,7 +2524,14 @@ export class CommandEngine {
     }
     return [
       "----已取消采购预下单------",
-      `#${res.order.product_name || res.order.product_id} ${formatFaceValue(res.order.face_value)} ${res.order.currency} × ${res.order.quantity}张`,
+      `#${this._formatBitrefillSpec({
+        productName: res.order.product_name,
+        productId: res.order.product_id,
+        faceValue: res.order.face_value,
+        currency: res.order.currency,
+        quantity: res.order.quantity,
+        items: this._parseOrderItems(res.order),
+      })}`,
       SEP,
       `确认码: ${res.order.confirm_code} (未扣款)`,
       `操作人: ${actor}`,
@@ -2312,8 +2550,13 @@ export class CommandEngine {
           const accPrefix = Number(r.account) === 2 ? "[账2]" : "";
           const testTag = r.is_test ? "[测]" : "";
           const payStr = r.is_test ? "免费" : formatPayAmount(r.pay_price, r.pay_currency);
+          const items = this._parseOrderItems(r);
+          const fvText =
+            items.length > 1
+              ? `[${items.map((it) => `${formatFaceValue(it.value)}×${it.quantity}`).join("+")}]`
+              : `${formatFaceValue(r.face_value)}${r.currency}×${r.quantity}`;
           lines.push(
-            `码${r.confirm_code} | ${st} | ${accPrefix}${testTag}${r.country} ${formatFaceValue(r.face_value)}${r.currency}×${r.quantity} | ${payStr}`
+            `码${r.confirm_code} | ${st} | ${accPrefix}${testTag}${r.country} ${fvText} | ${payStr}`
           );
         }
       }
@@ -2348,7 +2591,15 @@ export class CommandEngine {
 
     const lines = [
       "----Bitrefill 采购详情------",
-      `#${rec.is_test ? "[测试] " : ""}${rec.product_name || rec.product_id} ${formatFaceValue(rec.face_value)} ${rec.currency} × ${rec.quantity}张`,
+      `#${this._formatBitrefillSpec({
+        productName: rec.product_name,
+        productId: rec.product_id,
+        faceValue: rec.face_value,
+        currency: rec.currency,
+        quantity: rec.quantity,
+        items: this._parseOrderItems(rec),
+        isTest: Boolean(rec.is_test),
+      })}`,
       SEP,
       `状态: ${BITREFILL_STATUS_ZH[rec.status] || rec.status}`,
       `确认码: ${rec.confirm_code}`,

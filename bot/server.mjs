@@ -135,7 +135,7 @@ function buildConsoleHtml() {
         <button class="qbtn" onclick="fillInput('入库 AT 10 CODE-AT10-0001')">单张入库模板</button>
         <button class="qbtn" onclick="fillInput('入库 GB 20 成本180\\nCODE-GB20-0001\\nCODE-GB20-0002')">批量入库模板</button>
       </div>
-      <textarea id="cmdInput" placeholder="输入指令（Ctrl/Cmd + Enter 发送），如：入库 AT 10 兑换码 / 出库 GB 20 / 采购 AT 10 / 代办 补货..."></textarea>
+      <textarea id="cmdInput" placeholder="输入指令（Ctrl/Cmd + Enter 发送），如：入库 AT 10 兑换码 / 出库 GB 20 / 采购 GB 5+20 / 代办 补货..."></textarea>
       <div class="actions">
         <span class="sub">群内 @机器人 后发同样指令即可触发</span>
         <button class="btn" onclick="sendCmd()">发送执行</button>
@@ -296,7 +296,7 @@ function renderBitrefillConfigForm(cfg) {
         '<div><div class="sub">锁定采购工作群（逗号分隔）</div><input id="bfCfgGroups" value="' + esc((cfg.buyAllowedGroups || []).join(',')) + '" placeholder="Card库存管理" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
         '<div><div class="sub">单笔最多张数 / 单笔上限($)</div><div style="display:flex;gap:6px;"><input id="bfCfgMaxQty" type="number" min="1" max="20" value="' + esc(cfg.maxQty || 5) + '" style="width:80px;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /><input id="bfCfgMaxUsd" type="number" min="1" value="' + esc(cfg.maxAmountUsd || 200) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div></div>' +
         '<div><div class="sub">24h限额：账号1 / 账号2 / 英国区</div><div style="display:flex;gap:6px;"><input id="bfCfgDailyLimit" type="number" min="1" max="500" title="账号1每日总限额" value="' + esc(cfg.dailyLimit || 25) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /><input id="bfCfgDailyLimit2" type="number" min="1" max="500" title="账号2每日总限额" value="' + esc(cfg.dailyLimit2 || 15) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /><input id="bfCfgUkLimit" type="number" min="1" max="100" title="英国区Apple每日限额" value="' + esc(cfg.ukDailyLimit || 5) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div></div>' +
-        '<div style="grid-column:1 / -1;display:flex;align-items:center;gap:10px;"><label class="sub" style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="bfCfgGroupOnly" type="checkbox" ' + (cfg.buyGroupOnly !== false ? 'checked' : '') + ' /> 仅限工作群 @机器人 可买</label><span class="sub">群指令：采购 / 采购-1（账号1） · 采购-2（账号2） · 余额-1 / 余额-2</span></div>' +
+        '<div style="grid-column:1 / -1;display:flex;align-items:center;gap:10px;"><label class="sub" style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="bfCfgGroupOnly" type="checkbox" ' + (cfg.buyGroupOnly !== false ? 'checked' : '') + ' /> 仅限工作群 @机器人 可买</label><span class="sub">群指令：采购 GB 5+20 / 采购-1（账号1） · 采购-2（账号2） · 余额-1 / 余额-2</span></div>' +
       '</div>' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
         '<span id="bfCfgMsg" class="sub">配置存入 NAS SQLite，容器重启不丢失。</span>' +
