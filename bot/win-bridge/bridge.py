@@ -23,7 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BRIDGE_VERSION = "1.5.0"
+BRIDGE_VERSION = "1.6.2"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "bridge_config.json")
 BARK_CACHE_PATH = os.path.join(BASE_DIR, "bridge_bark_cache.json")
@@ -36,6 +36,11 @@ def load_config():
         "nas_url": os.environ.get("NAS_BOT_URL", "http://127.0.0.1:3457").rstrip("/"),
         "listen_chats": ["Card库存管理"],
         "private_chats": [],
+        "deposit_email": "",
+        "deposit_email_2": "",
+        "deposit_proxy": "",
+        "deposit_proxy_2": "",
+        "deposit_browser": "",
         "bot_name": "",
         "console_token": os.environ.get("BOT_CONSOLE_TOKEN", ""),
         "poll_interval_sec": 0.3,
@@ -216,6 +221,252 @@ def send_bark_direct(bark_url, title, body, group="微信机器人", level="time
         return False
 
 
+# 个人账号使用独立的 Bitrefill 网页会话，不读取或复制日常浏览器的登录数据。
+from decimal import Decimal
+import tempfile
+import hashlib
+
+_DEPOSIT_LOCK = threading.Lock()
+_ACCOUNT_URL = "https://www.bitrefill.com/account"
+_PROFILE_ROOT = os.path.join(os.getenv("LOCALAPPDATA", BASE_DIR), "CardBot")
+
+
+def _profile(account):
+    if type(account) is not int or account not in (1, 2):
+        raise DepositError("请指定充值账号 1 或 2。")
+    return os.path.join(_PROFILE_ROOT, f"bitrefill-{account}")
+
+
+
+_EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
+_BSC = r"(?:BNB Smart Chain|BSC(?: Chain)?|BEP[- ]?20)"
+
+
+class DepositError(Exception):
+    pass
+
+
+def _official(page):
+    if urllib.parse.urlsplit(page.url)[:2] not in (
+            ("https", "www.bitrefill.com"), ("https", "bitrefill.com")):
+        raise DepositError("未进入 Bitrefill 官网，已停止充值。")
+
+
+def _invoice(text, email, amount):
+    body = " ".join(text.split())
+    addresses = set(re.findall(r"\b0x[a-fA-F0-9]{40}\b", body))
+    ids = set(re.findall(r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b", body))
+    # 汇率行的 1 USDT = ... 不是付款金额。
+    prices = re.findall(r"(?<![\d.,])([0-9]+(?:\.[0-9]+)?)\s*USDT\b(?!\s*[=≈])", body, re.I)
+    if (not email or email.lower() not in [x.lower() for x in _EMAIL.findall(body)]
+            or not re.search(r"\bUSD\b", body) or not re.search(_BSC, body, re.I)
+            or re.search(r"Ethereum|ERC[- ]?20|TRC[- ]?20|已过期|已取消|已支付|支付成功|expired|cancelled|payment received", body, re.I)
+            or len(addresses) != 1 or len(ids) != 1 or not prices
+            or any(Decimal(x) != Decimal(amount) for x in prices)):
+        raise DepositError("账单账号、币种、网络、地址或金额未通过校验，请在官网核对，勿重复创建。")
+    address = addresses.pop()
+    if not int(address, 16):
+        raise DepositError("无效充值地址。")
+    return address, ids.pop()
+
+
+def _open_deposit(page, email, amount):
+    page.set_default_timeout(12000)
+    page.goto(_ACCOUNT_URL, wait_until="domcontentloaded", timeout=30000)
+
+    def choose(pattern, selector="button:visible,a:visible,[role=button]:visible,[role=radio]:visible,label:visible"):
+        _official(page)
+        item = page.locator(selector).filter(has_text=re.compile(pattern, re.I))
+        item.first.wait_for(state="visible")
+        if item.count() != 1:
+            raise DepositError("官网选项不唯一，请在桥接电脑核对。")
+        item.click()
+
+    choose(r"^\s*\+?\s*(?:充值|添加余额|Add credit|Add funds|Top up)\s*$")
+    # 页面可能先弹出币种列表，也可能直接显示付款方式。
+    currency = page.get_by_text(re.compile(r"^\s*USD\s*$", re.I))
+    network = page.get_by_text(re.compile(_BSC, re.I))
+    currency.or_(network).first.wait_for(state="visible")
+    if not network.first.is_visible():
+        _official(page)
+        currency.filter(visible=True).click()
+    choose(r"^(?!.*(?:Binance Wallet|币安钱包|Ethereum|ERC20))(?=.*USDT)(?=.*" + _BSC + r").*$")
+    _official(page)
+    field = page.locator('input:visible:not([readonly]):is([type=number],[inputmode=decimal],[inputmode=numeric],[placeholder="0"],[placeholder="0.00"])')
+    field.first.wait_for()
+    if field.count() != 1:
+        raise DepositError("无法唯一识别充值金额框。")
+    field.fill(amount)
+    body = page.locator("body").inner_text()
+    if (Decimal(field.input_value()) != Decimal(amount) or not re.search(_BSC, body, re.I)
+            or "USDT" not in body or not re.search(r"\bUSD\b", body)):
+        raise DepositError("充值币种、网络或金额不匹配。")
+    # 只进入链上转账说明页，不连接钱包、不签名、不点击确认付款。
+    choose(r"^\s*(?:继续|下一步|生成二维码|生成支付地址|获取付款地址|Continue|Next|Generate QR code|Get payment address)\s*$")
+    page.get_by_text(re.compile(r"0x[a-fA-F0-9]{40}")).first.wait_for(timeout=25000)
+    page.get_by_text(re.compile(re.escape(email), re.I)).first.wait_for()
+    _official(page)
+    return _invoice(page.locator("body").inner_text(), email, amount)
+
+
+def _parse_deposit_proxy(url, label="代理"):
+    raw = str(url or "").strip()
+    if not raw:
+        return None, ""
+    parsed = urllib.parse.urlsplit(raw)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https", "socks5") or not parsed.hostname or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise DepositError(f"账号{label}充值浏览器代理格式无效（支持 http/https/socks5://主机:端口）。")
+    try:
+        port = parsed.port
+    except ValueError:
+        raise DepositError(f"账号{label}充值浏览器代理端口无效。")
+    if port is not None and not (1 <= port <= 65535):
+        raise DepositError(f"账号{label}充值浏览器代理端口无效。")
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    server = f"{scheme}://{host}:{port}" if port else f"{scheme}://{host}"
+    proxy_dict = {"server": server}
+    user = urllib.parse.unquote(parsed.username) if parsed.username is not None else ""
+    pwd = urllib.parse.unquote(parsed.password) if parsed.password is not None else ""
+    if parsed.username is not None or parsed.password is not None:
+        proxy_dict["username"] = user
+        proxy_dict["password"] = pwd
+    norm_key = f"{scheme}://{user}:{pwd}@{host.lower()}:{port or ''}"
+    return proxy_dict, norm_key
+
+
+def _resolve_deposit_proxy(cfg, account):
+    p1 = str(cfg.get("deposit_proxy", "")).strip()
+    p2 = str(cfg.get("deposit_proxy_2", "")).strip()
+    parsed1 = _parse_deposit_proxy(p1, "1")
+    parsed2 = _parse_deposit_proxy(p2, "2")
+    if parsed1[0] and parsed2[0] and parsed1[1] == parsed2[1]:
+        raise DepositError("两个充值账号不能使用同一个浏览器代理，请分别绑定不同节点。")
+    return (parsed1[0] if account == 1 else parsed2[0])
+
+
+def _launch_deposit_context(pw, profile, proxy_dict=None, browser=""):
+    pref = str(browser or "").strip().lower()
+    if pref == "chromium":
+        candidates = [None]
+    elif pref:
+        candidates = [pref]
+    else:
+        candidates = ["msedge", "chrome", None]
+    last_missing_err = None
+    for ch in candidates:
+        kwargs = {"headless": False}
+        if ch:
+            kwargs["channel"] = ch
+        if proxy_dict:
+            kwargs["proxy"] = proxy_dict
+        try:
+            return pw.chromium.launch_persistent_context(profile, **kwargs)
+        except Exception as exc:
+            msg = str(exc).lower()
+            is_missing = any(k in msg for k in (
+                "is not found", "executable", "cannot find", "no such file", "not installed", "failed to find"
+            ))
+            if is_missing and ch != candidates[-1]:
+                last_missing_err = exc
+                continue
+            if is_missing:
+                raise DepositError("未找到可用的 Edge/Chrome 浏览器，请先在 Win10 安装 Microsoft Edge 或 Google Chrome。") from exc
+            raise
+    raise DepositError("未找到可用的 Edge/Chrome 浏览器，请先在 Win10 安装 Microsoft Edge 或 Google Chrome。") from last_missing_err
+
+
+def _deposit_session(account, email=None, amount=None, proxy_url="", browser=""):
+    profile = _profile(account)
+    proxy_dict, _ = _parse_deposit_proxy(proxy_url, str(account)) if proxy_url else (None, "")
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        context = _launch_deposit_context(pw, profile, proxy_dict=proxy_dict, browser=browser)
+        try:
+            page = context.new_page()
+            if amount is None:
+                page.goto(_ACCOUNT_URL)
+                input(f"请在专用浏览器窗口登录 Bitrefill 账号{account}，核对邮箱后按回车结束。")
+                _official(page)
+                with open(os.path.join(profile, "login-ready"), "w") as ready:
+                    ready.write("1")
+                return
+            return _open_deposit(page, email, amount)
+        finally:
+            context.close()
+
+
+def _send_deposit(bridge, chat, info, job):
+    name = info["chat_name"]
+    amount = job.get("amount", "")
+    account = job.get("account")
+    profile = _profile(account)
+    emails = [str(bridge.cfg.get(k, "")).strip() for k in ("deposit_email", "deposit_email_2")]
+    email = emails[account - 1]
+    if email and emails[0].casefold() == emails[1].casefold():
+        raise DepositError("两个充值账号配置了相同邮箱，请先核对。")
+    if not email or not _EMAIL.fullmatch(email) or not os.path.isfile(os.path.join(profile, "login-ready")):
+        raise DepositError(f"请先在桥接电脑配置账号{account}充值邮箱并登录专用浏览器。")
+    _resolve_deposit_proxy(bridge.cfg, account)
+    proxy_url = str(bridge.cfg.get("deposit_proxy" if account == 1 else "deposit_proxy_2", "")).strip()
+    browser = str(bridge.cfg.get("deposit_browser", "")).strip()
+    match = re.search(r"账号-([12])[ \t]+充值[ \t]+([0-9]{1,4}(?:\.[0-9]{1,2})?)(?: *USDT)?$", info["content"].strip(), re.I)
+    if (not match or job != dict(account=int(match[1]), currency="USD", method="usdt_bsc", amount=amount)
+            or not re.fullmatch(r"[0-9]{1,4}\.\d{2}", amount)
+            or not 0 < Decimal(amount) == Decimal(match[2]) <= 2000):
+        raise DepositError("充值指令与请求不一致，已停止。")
+    sender = chat if any(callable(getattr(chat, key, None)) for key in ("SendFiles", "SendImage")) else bridge.wx
+    send = getattr(sender, "SendFiles", None) or getattr(sender, "SendImage", None)
+    if not callable(send):
+        raise DepositError("当前微信驱动不支持发图，未创建充值单。")
+    kwargs = {}
+    if sender is bridge.wx:
+        kwargs["who"] = name
+        if "exact" in inspect.signature(send).parameters:
+            kwargs["exact"] = True
+    if not _DEPOSIT_LOCK.acquire(False):
+        raise DepositError("已有充值请求处理中，请勿重复操作。")
+    try:
+        import qrcode
+        from PIL import Image  # 生成账单前检查图片依赖
+        last = getattr(bridge, "_deposit_at", {})
+        if time.monotonic() - last.get(account, -100) < 60:
+            raise DepositError("刚刚已请求充值，请先核对上一笔账单。")
+        last[account] = time.monotonic()
+        bridge._deposit_at = last
+        session_kwargs = {}
+        if proxy_url:
+            session_kwargs["proxy_url"] = proxy_url
+        if browser:
+            session_kwargs["browser"] = browser
+        address, invoice = _deposit_session(account, email, amount, **session_kwargs)
+        fingerprint = hashlib.sha256(address.lower().encode()).hexdigest()
+        # 收款地址跨账号也不能复用，同时识别旧版的单账号记录。
+        filename = "issued-" + fingerprint
+        if any(os.path.exists(os.path.join(_profile(i), filename)) for i in (1, 2)):
+            raise DepositError("该地址已处理过，禁止重复使用。")
+        marker = os.path.join(_PROFILE_ROOT, filename)
+        try:
+            with open(marker, "x") as f:
+                f.write(invoice)
+        except FileExistsError:
+            raise DepositError("该地址已处理过，禁止重复使用。")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "USDT-BSC.png")
+            qrcode.make(address).save(path)
+            text = (f"Bitrefill 账号{account} · USD 余额充值\n{amount} USDT · 仅 BNB Smart Chain (BSC)"
+                    f"\n账单尾号 {invoice[-8:]} · 地址 {address[:8]}…{address[-6:]}"
+                    "\n二维码只含地址，金额需手动填写。请核对官网账单，仅限本人支付一次。")
+            with bridge._send_lock:
+                if not bridge._send_reply(chat, name, text):
+                    raise DepositError("发送充值说明失败，请在官网核对账单。")
+                result = send(path, **kwargs)
+                if result is False or getattr(result, "success", True) is False:
+                    raise DepositError("二维码发送失败，请在官网核对，勿重复充值。")
+    finally:
+        _DEPOSIT_LOCK.release()
+
+
 class WinWeChatBridge:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -227,7 +478,7 @@ class WinWeChatBridge:
             dict.fromkeys((cfg.get("listen_chats") or []) + (cfg.get("private_chats") or []))
         )
 
-        self._send_lock = threading.Lock()
+        self._send_lock = threading.RLock()
         self._dedup_lock = threading.Lock()
         self._last_sent_at = 0.0
         self._recent_replies = collections.deque(maxlen=80)
@@ -558,6 +809,7 @@ class WinWeChatBridge:
             "text": info["content"],
             "isGroup": is_group,
             "botName": self.bot_name,
+            "depositBridge": True,
         }
 
         def _worker():
@@ -570,6 +822,15 @@ class WinWeChatBridge:
                     timeout=45,
                 )
                 nas_ms = int((time.time() - t_nas0) * 1000)
+                if is_group and resp.get("deposit"):
+                    try:
+                        _send_deposit(self, chat_obj, info, resp["deposit"])
+                    except DepositError as exc:
+                        self._send_reply(chat_obj, info["chat_name"], str(exc))
+                    except Exception as exc:
+                        print("[充值] 官网流程异常", type(exc).__name__, flush=True)
+                        self._send_reply(chat_obj, info["chat_name"], "未能发送二维码，请检查桥接端依赖、登录状态及官网账单，勿重复充值。")
+                    return
                 raw_replies = resp.get("replies")
                 if isinstance(raw_replies, list) and raw_replies:
                     reply_list = [str(x).strip() for x in raw_replies if str(x or "").strip()]
@@ -851,6 +1112,17 @@ class WinWeChatBridge:
 
 def main():
     cfg = load_config()
+    if "--deposit-login" in sys.argv:
+        if len(sys.argv) != 3 or sys.argv[2] not in ("1", "2"):
+            raise SystemExit("用法：python bridge.py --deposit-login 1 或 2")
+        account = int(sys.argv[2])
+        _resolve_deposit_proxy(cfg, account)
+        proxy_url = str(cfg.get("deposit_proxy" if account == 1 else "deposit_proxy_2", "")).strip()
+        browser = str(cfg.get("deposit_browser", "")).strip()
+        if proxy_url:
+            print(f"[代理] 账号{account}登录会话将使用独立代理: {urllib.parse.urlsplit(proxy_url).scheme}://{urllib.parse.urlsplit(proxy_url).hostname}:{urllib.parse.urlsplit(proxy_url).port or ''}")
+        _deposit_session(account, proxy_url=proxy_url, browser=browser)
+        return
     bridge = WinWeChatBridge(cfg)
     try:
         bridge.run()

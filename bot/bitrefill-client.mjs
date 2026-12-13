@@ -1,5 +1,6 @@
 import http from "node:http";
 import https from "node:https";
+import { isIPv4 } from "node:net";
 import tls from "node:tls";
 import { detectBrandSeries, normalizeCountry } from "../scripts/utils.mjs";
 
@@ -47,21 +48,71 @@ const KNOWN_PRODUCT_SLUGS = {
 
 const SLEEP = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function parseProxy(url) {
+  try {
+    const proxy = new URL(url);
+    if (!["http:", "https:"].includes(proxy.protocol) || proxy.pathname !== "/" ||
+        proxy.search || proxy.hash || proxy.port === "0") return null;
+    decodeURIComponent(proxy.username);
+    decodeURIComponent(proxy.password);
+    return proxy;
+  } catch {
+    return null;
+  }
+}
+
+export function describeProxy(url) {
+  const proxy = parseProxy(url);
+  return proxy ? proxy.origin : "";
+}
+
+export function validateProxies(proxy, proxy2, requireBoth) {
+  const routes = [proxy, proxy2].map((url, index) => {
+    if (!url && !requireBoth) return null;
+    const parsed = parseProxy(url);
+    if (!parsed) throw new Error(`请为账号${index + 1}设置有效的 HTTP(S) 代理`);
+    return parsed;
+  });
+  if (routes[0] && routes[0].href === routes[1]?.href) {
+    throw new Error("两个账号不能使用同一个代理配置");
+  }
+}
+
+// 复用付款的 CONNECT 实现。探测请求绝不携带 Bitrefill 的认证头或订单信息。
+export async function checkProxyExits(proxy, proxy2, request = requestViaProxy) {
+  validateProxies(proxy, proxy2, true);
+  const ips = await Promise.all([proxy, proxy2].map(async (proxyUrl, i) => {
+    try {
+      const res = await request({ url: "https://api.ipify.org/", proxyUrl, timeoutMs: 8000 });
+      const ip = res.text.trim();
+      if (res.status === 200 && isIPv4(ip)) return ip;
+    } catch {
+      // 不转发可能带有代理凭据的底层错误。
+    }
+    throw new Error(`账号${i + 1} 出口 IP 检测失败，请检查代理和 ipify 连通性`);
+  }));
+  if (ips[0] === ips[1]) throw new Error("两个代理的出口 IP 相同，请更换固定节点");
+  return ips;
+}
+
 /**
  * 零外部依赖 HTTP/HTTPS 请求封装（支持独立 HTTP CONNECT 代理，不干扰微信容器网络）
  */
 function requestViaProxy({ url, method = "GET", headers = {}, body = null, proxyUrl, timeoutMs = 15000 }) {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
-    const proxy = new URL(proxyUrl);
+    const proxy = parseProxy(proxyUrl);
+    if (!proxy) return reject(new Error("无效的 HTTP(S) 代理地址"));
     const targetPort = Number(target.port) || (target.protocol === "https:" ? 443 : 80);
     const proxyPort = Number(proxy.port) || (proxy.protocol === "https:" ? 443 : 80);
 
     let settled = false;
+    let tunnel;
     const finish = (err, val) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      tunnel?.destroy();
       if (err) reject(err);
       else resolve(val);
     };
@@ -76,8 +127,9 @@ function requestViaProxy({ url, method = "GET", headers = {}, body = null, proxy
       proxyHeaders["Proxy-Authorization"] = `Basic ${auth}`;
     }
 
-    const connectReq = http.request({
-      host: proxy.hostname,
+    const transport = proxy.protocol === "https:" ? https : http;
+    const connectReq = transport.request({
+      host: proxy.hostname.replace(/^\[|\]$/g, ""),
       port: proxyPort,
       method: "CONNECT",
       path: `${target.hostname}:${targetPort}`,
@@ -96,6 +148,8 @@ function requestViaProxy({ url, method = "GET", headers = {}, body = null, proxy
     connectReq.on("error", (err) => finish(new Error(`代理连接失败: ${err.message}`)));
 
     connectReq.on("connect", (res, socket) => {
+      if (settled) return socket.destroy();
+      tunnel = socket;
       if (res.statusCode !== 200) {
         socket.destroy();
         finish(new Error(`代理 CONNECT 失败: HTTP ${res.statusCode}`));
@@ -244,6 +298,7 @@ export class BitrefillClient {
     this.apiId = (cfg.apiId || "").trim();
     this.apiSecret = (cfg.apiSecret || "").trim();
     this.proxy = (cfg.proxy || "").trim();
+    this.requireProxy = Boolean(cfg.apiKey2 || (cfg.apiId2 && cfg.apiSecret2));
     this.timeoutMs = Math.max(5000, Number(cfg.timeoutMs) || 15000);
     this.cacheTtlMs = Math.max(60000, Number(cfg.cacheTtlMs) || 60 * 60 * 1000);
 
@@ -267,6 +322,9 @@ export class BitrefillClient {
     if (cfg.apiId !== undefined) this.apiId = String(cfg.apiId || "").trim();
     if (cfg.apiSecret !== undefined) this.apiSecret = String(cfg.apiSecret || "").trim();
     if (cfg.proxy !== undefined) this.proxy = String(cfg.proxy || "").trim();
+    if (cfg.apiKey2 !== undefined || cfg.apiId2 !== undefined) {
+      this.requireProxy = Boolean(cfg.apiKey2 || (cfg.apiId2 && cfg.apiSecret2));
+    }
     this._brandCache.clear();
     this._detailCache.clear();
     this._balanceCache = null;
@@ -301,6 +359,10 @@ export class BitrefillClient {
   }
 
   async _request(endpoint, { method = "GET", body = null, timeoutMs = null, retries = null } = {}) {
+    const proxyUrl = this.proxy;
+    if (this.requireProxy && !proxyUrl) {
+      throw new BitrefillApiError("双账号模式下请先配置本账号的代理", { errorCode: "proxy_required" });
+    }
     const url = `${this.apiBase}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
     const headers = this._buildHeaders();
     const payload = body !== null && body !== undefined ? JSON.stringify(body) : null;
@@ -311,13 +373,13 @@ export class BitrefillClient {
     let lastErr = null;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const resp = this.proxy
+        const resp = proxyUrl
           ? await requestViaProxy({
               url,
               method,
               headers,
               body: payload,
-              proxyUrl: this.proxy,
+              proxyUrl,
               timeoutMs: effectiveTimeout,
             })
           : await requestDirect({
@@ -833,6 +895,7 @@ export class BitrefillClient {
     productId = "",
     productDailyLimit = 0,
     extraDeliveredOrders = [],
+    quotaObservation = null,
     nowMs = Date.now(),
     pageSize = 50,
     maxPages = 3,
@@ -847,17 +910,19 @@ export class BitrefillClient {
     const seenIds = new Set();
     const allTimestamps = [];
     const prodTimestamps = [];
+    let depositCount = 0;
 
     const tryCollect = (orderId, status, timeVal, itemProductId = "") => {
       if (String(status || "").toLowerCase() !== "delivered") return;
       const ts = typeof timeVal === "number" ? timeVal : new Date(timeVal || 0).getTime();
-      if (!Number.isFinite(ts) || ts < windowStart || ts > futureToleranceMs) return;
+      if (!Number.isFinite(ts) || ts <= windowStart || ts > futureToleranceMs) return;
       const idKey = orderId ? String(orderId) : "";
       if (idKey) {
         if (seenIds.has(idKey)) return;
         seenIds.add(idKey);
       }
       allTimestamps.push(ts);
+      if (/^bitrefill-deposit(?:-|$)/i.test(itemProductId)) depositCount++;
       if (targetPid && prodLimit > 0 && String(itemProductId || "").trim().toLowerCase() === targetPid) {
         prodTimestamps.push(ts);
       }
@@ -923,6 +988,23 @@ export class BitrefillClient {
     };
 
     const totalBucket = calcBucket(allTimestamps, limit);
+    // 订单列表不包含平台的所有额度占用。官网读数只能收紧订单估算，不能放宽。
+    const observed = quotaObservation;
+    const validObservation = observed && observed.limit === limit &&
+      Number.isInteger(observed.remaining) && observed.remaining >= 0 && observed.remaining <= limit &&
+      Number.isFinite(observed.at) && observed.at <= nowMs &&
+      Number.isFinite(observed.updateAt) && observed.updateAt > observed.at &&
+      observed.updateAt - observed.at <= windowMs;
+    const active = validObservation && nowMs < observed.updateAt;
+    const orderRemaining = totalBucket.remaining;
+    if (active) {
+      const newOrders = allTimestamps.filter(ts => ts > observed.at).length;
+      totalBucket.remaining = Math.min(orderRemaining, Math.max(0, observed.remaining - newOrders));
+      totalBucket.used = limit - totalBucket.remaining;
+      // 官网只提供下一次更新时间，不能据此推算释放数量。
+      totalBucket.nextRestoreAt = null;
+      totalBucket.nextRestoreCount = 0;
+    }
     const productQuota =
       targetPid && prodLimit > 0
         ? {
@@ -933,6 +1015,10 @@ export class BitrefillClient {
 
     return {
       ...totalBucket,
+      depositCount,
+      orderRemaining,
+      observation: active ? observed : null,
+      needsReview: Boolean(validObservation && !active),
       productQuota,
     };
   }

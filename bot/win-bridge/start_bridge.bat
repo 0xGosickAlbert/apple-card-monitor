@@ -48,7 +48,7 @@ python --version
 if exist "bridge_config.json" goto :config_done
 
 echo [配置] 首次运行，正在写入默认配置（NAS: %DEFAULT_NAS_URL%，群名: Card 库存管理）...
-python -c "import json,sys; url=sys.argv[1].strip().rstrip('/'); json.dump({'nas_url':url,'listen_chats':['Card 库存管理'],'private_chats':[],'bot_name':'','console_token':'','poll_interval_sec':0.8,'min_send_interval_sec':1.2}, open('bridge_config.json','w',encoding='utf-8'), ensure_ascii=False, indent=2); print('[已保存] bridge_config.json（如需改群名直接编辑此文件即可）')" "%DEFAULT_NAS_URL%"
+python -c "import json,sys; url=sys.argv[1].strip().rstrip('/'); json.dump({'nas_url':url,'listen_chats':['Card 库存管理'],'private_chats':[],'deposit_email':'','deposit_email_2':'','deposit_proxy':'','deposit_proxy_2':'','deposit_browser':'','bot_name':'','console_token':'','poll_interval_sec':0.3,'min_send_interval_sec':0.5,'bark_url':'','prevent_sleep':True}, open('bridge_config.json','w',encoding='utf-8'), ensure_ascii=False, indent=2); print('[已保存] bridge_config.json（如需改群名或充值邮箱/代理直接编辑此文件即可）')" "%DEFAULT_NAS_URL%"
 echo.
 
 :config_done
@@ -88,6 +88,18 @@ echo [依赖] wxauto4 安装失败，尝试安装 wxauto...
 python -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple wxauto
 
 :deps_ok
+:: 5. 自动检测并补装 Bitrefill 充值二维码依赖（playwright / qrcode / Pillow），安装失败不阻断正常文字桥接
+python -c "import playwright, qrcode; from PIL import Image" >nul 2>&1
+if not errorlevel 1 goto :deposit_deps_ok
+
+echo [依赖] 正在自动安装充值二维码依赖 (playwright / qrcode[pil])...
+python -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "playwright>=1.51,<2" "qrcode[pil]>=7.4,<9"
+if errorlevel 1 (
+    echo [提示] 充值依赖自动安装未完全成功，文字桥接不受影响；如需充值二维码请手动执行：
+    echo        python -m pip install "playwright>=1.51,<2" "qrcode[pil]>=7.4,<9"
+)
+
+:deposit_deps_ok
 echo.
 echo [启动] 正在连接已登录的 PC 微信小号（请保持 PC 微信已登录且在桌面打开）...
 echo        如需修改监听群名，编辑同目录 bridge_config.json 后重新双击运行。

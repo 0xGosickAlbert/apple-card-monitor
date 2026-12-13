@@ -6,7 +6,7 @@ import { loadBotConfig } from "./config.mjs";
 import { InventoryDB, getShanghaiTimeParts } from "./db.mjs";
 import { MonitorDataStore } from "./pricing.mjs";
 import { CommandEngine } from "./commands.mjs";
-import { BitrefillClient } from "./bitrefill-client.mjs";
+import { BitrefillClient, checkProxyExits, describeProxy, validateProxies } from "./bitrefill-client.mjs";
 import { BarkMonitor, parseBarkUrl } from "./bark-monitor.mjs";
 import { WeChatPadAdapter } from "./wechat-adapter.mjs";
 import { getBrandMeta, getCountryMeta } from "./catalog.mjs";
@@ -359,8 +359,9 @@ function renderBitrefillConfigForm(cfg) {
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
         '<div><div class="sub">账号1 API Key（采购 / 采购-1，留空不变）</div><input id="bfCfgKey" type="password" placeholder="' + (cfg.configured ? '已配置，如需更换请粘贴新 Key' : '粘贴 BITREFILL_API_KEY') + '" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
         '<div><div class="sub">账号2 API Key（采购-2，留空不变）</div><input id="bfCfgKey2" type="password" placeholder="' + (cfg.configured2 ? '已配置，如需更换请粘贴新 Key' : '粘贴 BITREFILL_API_KEY_2') + '" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
-        '<div><div class="sub">独立代理（账号1 / 默认，不影响微信）</div><input id="bfCfgProxy" value="' + esc(cfg.proxy || '') + '" placeholder="如 http://mihomo:7890（留空直连）" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
-        '<div><div class="sub">账号2 独立代理（留空自动沿用账号1代理）</div><input id="bfCfgProxy2" value="' + esc(cfg.proxy2 || '') + '" placeholder="留空沿用账号1；填 direct 强制直连" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">账号1 代理 · ' + esc(cfg.proxy || '未设置') + '</div><input id="bfCfgProxy" type="password" autocomplete="new-password" placeholder="http://主机:端口，留空不变" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">账号2 代理 · ' + esc(cfg.proxy2 || '未设置') + '</div><input id="bfCfgProxy2" type="password" autocomplete="new-password" placeholder="http://主机:端口，留空不变" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div style="grid-column:1 / -1"><button class="btn" onclick="checkBitrefillProxies(this)">检测已保存的出口 IP</button> <span class="sub" id="bfExitResult">双账号请分别绑定固定节点。付款前通过 ipify 检测，出口相同或检测失败将暂停付款。</span></div>' +
         '<div><div class="sub">允许采购的店主微信（逗号分隔）</div><input id="bfCfgAdmins" value="' + esc((cfg.buyAdmins || []).join(',')) + '" placeholder="Guldan-Warlock" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
         '<div><div class="sub">锁定采购工作群（逗号分隔）</div><input id="bfCfgGroups" value="' + esc((cfg.buyAllowedGroups || []).join(',')) + '" placeholder="Card库存管理" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
         '<div><div class="sub">单笔最多张数 / 单笔上限($)</div><div style="display:flex;gap:6px;"><input id="bfCfgMaxQty" type="number" min="1" max="20" value="' + esc(cfg.maxQty || 5) + '" style="width:80px;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /><input id="bfCfgMaxUsd" type="number" min="1" value="' + esc(cfg.maxAmountUsd || 200) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div></div>' +
@@ -375,13 +376,27 @@ function renderBitrefillConfigForm(cfg) {
   bfConfigRendered = true;
 }
 
+async function checkBitrefillProxies(button) {
+  const msg = document.getElementById('bfExitResult');
+  button.disabled = true;
+  msg.textContent = '正在检测两个代理，未发起付款…';
+  try {
+    const res = await api('/api/bitrefill/check-proxies', { method: 'POST' });
+    msg.textContent = res.ok ? '账号1 ' + res.ips[0] + ' · 账号2 ' + res.ips[1] + ' · 出口不同' : res.error;
+  } catch (e) {
+    msg.textContent = '检测失败，请稍后重试';
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function saveBitrefillConfig() {
   const msgEl = document.getElementById('bfCfgMsg');
   const payload = {
     apiKey: (document.getElementById('bfCfgKey')?.value || '').trim(),
     apiKey2: (document.getElementById('bfCfgKey2')?.value || '').trim(),
-    proxy: (document.getElementById('bfCfgProxy')?.value || '').trim(),
-    proxy2: (document.getElementById('bfCfgProxy2')?.value || '').trim(),
+    proxy: (document.getElementById('bfCfgProxy')?.value || '').trim() || undefined,
+    proxy2: (document.getElementById('bfCfgProxy2')?.value || '').trim() || undefined,
     buyAdmins: (document.getElementById('bfCfgAdmins')?.value || '').trim(),
     buyAllowedGroups: (document.getElementById('bfCfgGroups')?.value || '').trim(),
     maxQty: Number(document.getElementById('bfCfgMaxQty')?.value || 5),
@@ -669,19 +684,12 @@ export async function createBotRuntime(
   const db = new InventoryDB(config.dbPath);
   const monitorStore = new MonitorDataStore(config.monitorDataPath);
 
-  const resolveProxy2 = (bfCfg) => {
-    const p2 = String(bfCfg?.proxy2 || "").trim();
-    if (!p2) return String(bfCfg?.proxy || "").trim();
-    if (p2.toLowerCase() === "direct") return "";
-    return p2;
-  };
-
   const buildAccount2ClientCfg = (bfCfg) => ({
     ...bfCfg,
     apiKey: bfCfg?.apiKey2 || "",
     apiId: bfCfg?.apiId2 || "",
     apiSecret: bfCfg?.apiSecret2 || "",
-    proxy: resolveProxy2(bfCfg),
+    proxy: bfCfg.proxy2,
   });
 
   const bitrefillClient =
@@ -804,9 +812,10 @@ export async function createBotRuntime(
       configured2: bitrefillClient2.isConfigured(),
       authMode2: bitrefillClient2.getAuthMode(),
       apiKey2Masked: maskApiKey(config.bitrefill?.apiKey2),
-      proxy: config.bitrefill?.proxy || "",
-      proxy2: config.bitrefill?.proxy2 || "",
-      hasProxy: Boolean(config.bitrefill?.proxy),
+      proxy: describeProxy(config.bitrefill.proxy),
+      proxy2: describeProxy(config.bitrefill.proxy2),
+      hasProxy: Boolean(describeProxy(config.bitrefill.proxy)),
+      hasProxy2: Boolean(describeProxy(config.bitrefill.proxy2)),
       buyGroupOnly: config.bitrefill?.buyGroupOnly !== false,
       buyAdmins: config.bitrefill?.buyAdmins || [],
       adminCount: (config.bitrefill?.buyAdmins || []).length,
@@ -977,6 +986,19 @@ export async function createBotRuntime(
           });
         }
 
+        if (req.method === "POST" && pathname === "/api/bitrefill/check-proxies") {
+          const { proxy, proxy2 } = config.bitrefill;
+          try {
+            const ips = await checkProxyExits(proxy, proxy2);
+            if (proxy !== config.bitrefill.proxy || proxy2 !== config.bitrefill.proxy2) {
+              throw new Error("代理已更新，请重新检测");
+            }
+            return sendJson(res, 200, { ok: true, ips });
+          } catch (err) {
+            return sendJson(res, 400, { ok: false, error: err.message });
+          }
+        }
+
         if (req.method === "POST" && pathname === "/api/bitrefill/config") {
           const raw = await readRequestBody(req);
           const body = raw ? JSON.parse(raw) : {};
@@ -988,18 +1010,19 @@ export async function createBotRuntime(
                   .map((s) => s.trim())
                   .filter(Boolean);
 
+          const bf = config.bitrefill;
+          const proxy = body.proxy === undefined ? bf.proxy : String(body.proxy || "").trim();
+          const proxy2 = body.proxy2 === undefined ? bf.proxy2 : String(body.proxy2 || "").trim();
+          const apiKey2 = typeof body.apiKey2 === "string" && body.apiKey2.trim() || bf.apiKey2;
+          try {
+            validateProxies(proxy, proxy2, Boolean(apiKey2 || (bf.apiId2 && bf.apiSecret2)));
+          } catch (err) {
+            return sendJson(res, 400, { ok: false, error: err.message });
+          }
           if (typeof body.apiKey === "string" && body.apiKey.trim()) {
-            config.bitrefill.apiKey = body.apiKey.trim();
+            bf.apiKey = body.apiKey.trim();
           }
-          if (typeof body.apiKey2 === "string" && body.apiKey2.trim()) {
-            config.bitrefill.apiKey2 = body.apiKey2.trim();
-          }
-          if (body.proxy !== undefined) {
-            config.bitrefill.proxy = String(body.proxy || "").trim();
-          }
-          if (body.proxy2 !== undefined) {
-            config.bitrefill.proxy2 = String(body.proxy2 || "").trim();
-          }
+          Object.assign(bf, { apiKey2, proxy, proxy2 });
           if (body.buyAdmins !== undefined) {
             config.bitrefill.buyAdmins = splitList(body.buyAdmins);
           }
@@ -1312,7 +1335,7 @@ export async function createBotRuntime(
             });
           }
 
-          const { reply, replies } = await engine.handleMessageEx({
+          const { reply, replies, deposit } = await engine.handleMessageEx({
             text,
             chatId,
             senderId,
@@ -1320,11 +1343,12 @@ export async function createBotRuntime(
             isGroup,
             isDirectCommand: false,
             botNameOverride,
+            depositBridge: body.depositBridge === true,
           });
           if (reply) {
             bridgeState.totalReplies += replies.length || 1;
           }
-          return sendJson(res, 200, { ok: true, reply, replies });
+          return sendJson(res, 200, { ok: true, reply, replies, deposit });
         }
 
         // 下载 Win10 桥接脚本（自动注入当前 NAS URL）

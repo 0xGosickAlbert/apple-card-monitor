@@ -6,7 +6,7 @@ import { REPO_ROOT } from "./config.mjs";
 import { InventoryDB, getShanghaiTimeParts } from "./db.mjs";
 import { MonitorDataStore } from "./pricing.mjs";
 import { CommandEngine, stripAtPrefix } from "./commands.mjs";
-import { BitrefillClient } from "./bitrefill-client.mjs";
+import { BitrefillClient, checkProxyExits } from "./bitrefill-client.mjs";
 import { BarkMonitor, parseBarkUrl, maskBarkUrl } from "./bark-monitor.mjs";
 import { parseWeChatPayload } from "./wechat-adapter.mjs";
 import { createBotRuntime } from "./server.mjs";
@@ -310,6 +310,25 @@ async function runTests() {
       assert.equal(pascal[0].text, "@小六机器人 查询");
     });
 
+    await test("双代理校验、不可用时禁止直连、检测请求隔离 API 密钥", async () => {
+      const p1 = "http://first:7890";
+      const p2 = "https://second:7891";
+      for (const invalid of ["", "direct", "socks5://proxy:7890", "http://FIRST:7890/"]) {
+        await assert.rejects(checkProxyExits(p1, invalid), /代理/);
+      }
+      const probe = async (req) => {
+        assert.equal(req.url, "https://api.ipify.org/");
+        assert.equal(req.headers, undefined);
+        assert.equal(req.body, undefined);
+        return { status: 200, text: req.proxyUrl === p1 ? "192.0.2.1" : "192.0.2.2" };
+      };
+      assert.deepEqual(await checkProxyExits(p1, p2, probe), ["192.0.2.1", "192.0.2.2"]);
+      await assert.rejects(checkProxyExits(p1, p2, async () => ({ status: 200, text: "bad" })), /检测失败/);
+      await assert.rejects(checkProxyExits(p1, p2, async () => { throw Error("offline"); }), /检测失败/);
+      const client = new BitrefillClient({ apiKey: "fake", apiKey2: "fake2", apiBase: "https://mock.invalid" });
+      await assert.rejects(client.payInvoice("dummy"), { errorCode: "proxy_required" });
+    });
+
     await test("9. HTTP 服务、Win10 桥接转发、统计导出与控制台前端脚本语法校验", async () => {
       const runtimeDbPath = path.join(tmpDir, "http_test.db");
       const runtime = await createBotRuntime({
@@ -408,6 +427,8 @@ async function runTests() {
           body: JSON.stringify({
             apiKey: "test_hot_reload_key_123456",
             proxy: "http://mihomo:7890",
+            apiKey2: "second_dummy_key",
+            proxy2: "http://name:mock-pwd@second:7891",
             buyAdmins: "Guldan-Warlock",
             buyAllowedGroups: "Card库存管理",
             maxQty: 3,
@@ -419,6 +440,16 @@ async function runTests() {
         assert.equal(bfCfgSave.config.configured, true);
         assert.equal(bfCfgSave.config.proxy, "http://mihomo:7890");
         assert.deepEqual(bfCfgSave.config.buyAdmins, ["Guldan-Warlock"]);
+        assert.equal(bfCfgSave.config.proxy2, "http://second:7891");
+        assert.ok(!JSON.stringify(bfCfgSave).includes("mock-pwd"));
+        assert.equal(runtime.engine.bitrefillClients[1].proxy, "http://mihomo:7890");
+        assert.equal(runtime.engine.bitrefillClients[2].proxy, "http://name:mock-pwd@second:7891");
+        const rejected = await fetch(base + "/api/bitrefill/config", {
+          method: "POST", body: JSON.stringify({ apiKey: "bad", proxy2: "http://MIHOMO:7890/" }),
+        });
+        assert.equal(rejected.status, 400);
+        assert.equal(runtime.engine.bitrefillClients[1].apiKey, "test_hot_reload_key_123456");
+        assert.equal(runtime.engine.bitrefillClients[2].proxy, "http://name:mock-pwd@second:7891");
 
         const bfOrdersResp = await fetch(`${base}/api/bitrefill/orders`).then((r) => r.json());
         assert.equal(bfOrdersResp.ok, true);
@@ -441,6 +472,16 @@ async function runTests() {
         assert.equal(todoDoneApi.todos.length, 0);
       } finally {
         await runtime.stop();
+      }
+      const restored = await createBotRuntime({
+        BOT_DB_PATH: runtimeDbPath, BARK_ENABLED: "false", WECHAT_MODE: "off",
+        BITREFILL_PROXY: "http://old:1234", BITREFILL_PROXY_2: "",
+      });
+      try {
+        assert.equal(restored.engine.bitrefillClients[1].proxy, "http://mihomo:7890");
+        assert.equal(restored.engine.bitrefillClients[2].proxy, "http://name:mock-pwd@second:7891");
+      } finally {
+        restored.db.close();
       }
     });
 
@@ -1002,6 +1043,75 @@ async function runTests() {
       assert.equal(doneEx.replies[1], "XY54ZT4JQFP6VJL4");
     });
 
+    await test("账号2官网限额校正、充值识别、重复查询、跨账号隔离和到期复核", async () => {
+      const originalNow = Date.now;
+      const start = Date.parse("2026-12-13T22:00:00+08:00");
+      const update = Date.parse("2026-12-14T09:58:00+08:00");
+      let now = start;
+      const deposit = {
+        id: "dep", product: { id: "bitrefill-deposit-usd" }, status: "delivered",
+        delivered_time: "2026-12-13T21:28:07+08:00",
+      };
+      const orders = [deposit, deposit, { id: "expired", status: "delivered", created_time: start - 86400000 }];
+      const client = new BitrefillClient({ apiKey: "mock-account-two" });
+      client._request = async (path) => {
+        assert.match(path, /^\/orders\?/);
+        return { data: orders };
+      };
+      client.getBalance = async () => ({ balance: 0, currency: "USD" });
+      const first = new BitrefillClient({ apiKey: "mock-account-one" });
+      first._request = async () => ({ data: [] });
+      first.getBalance = client.getBalance;
+      const engine2 = new CommandEngine({
+        db, monitorStore, bitrefillClients: { 1: first, 2: client },
+        config: { ...config, bitrefill: { dailyLimit2: 15, buyAdmins: ["owner"] } },
+      });
+      const cmd = text => engine2.handleMessage({ text, isDirectCommand: true });
+      const record = "校正限额-2 12 2026-12-14 09:58";
+      try {
+        Date.now = () => now;
+        const denied = await engine2.handleMessage({
+          text: "@小六机器人 " + record, isGroup: true, chatId: "Card 库存管理", senderName: "guest",
+        });
+        assert.match(denied, /无采购权限/);
+        assert.match(await cmd("余额-2"), /14\/15 笔（订单估算）/);
+        assert.match(await cmd(record), /已记录账号2官网剩余 12\/15/);
+        assert.match(await cmd(record.replace("12 ", "16 ")), /格式/);
+        assert.match(await cmd(record.replace("12-14", "12-13")), /格式/);
+        for (let i = 0; i < 2; i++) {
+          const reply = await cmd("余额-2");
+          assert.match(reply, /12\/15 笔（官网校正后估算）/);
+          assert.match(reply, /余额充值 1 笔/);
+          assert.match(reply, /官网下次更新: 12-14 09:58/);
+          assert.doesNotMatch(reply, /下次恢复|已满额/);
+        }
+        assert.match(await cmd("余额"), /25\/25 笔[\s\S]*账号2今日限额: 12\/15/);
+        client.updateConfig({ apiKey: "replacement" });
+        assert.match(await cmd("余额-2"), /14\/15 笔/);
+        client.updateConfig({ apiKey: "mock-account-two" });
+        now += 60000;
+        orders.unshift({ id: "new", status: "delivered", product_id: "apple-united-kingdom", delivered_time: now });
+        const q = await client.getDailyPurchaseQuota({
+          dailyLimit: 15, productId: "apple-united-kingdom", productDailyLimit: 5,
+          quotaObservation: engine2._quotaObservation(2), extraDeliveredOrders: [{ orderId: "new", deliveredTime: now }],
+        });
+        assert.equal(q.remaining, 11);
+        assert.equal(q.productQuota.remaining, 4);
+        assert.equal(q.nextRestoreAt, null);
+        assert.match(await cmd("余额-2"), /11\/15 笔/);
+        now = update;
+        assert.match(await cmd("余额-2"), /13\/15 笔.*已过期/);
+        await cmd("校正限额-2 15 2026-12-14 10:30");
+        assert.match(await cmd("余额-2"), /今日剩余限额: 13\/15 笔/);
+        await cmd("校正限额-2 0 2026-12-14 10:30");
+        assert.match(await cmd("余额-2"), /今日剩余限额: 0\/15 笔/);
+        await cmd("校正限额-2 清除");
+        assert.match(await cmd("余额-2"), /13\/15 笔（订单估算）/);
+      } finally {
+        Date.now = originalNow;
+      }
+    });
+
     await test("16. Bitrefill 24h 滚动限额算法 + 确认单(剩余限额/下次恢复时间) + 成功单(剩余余额/剩余限额)", async () => {
       const { BitrefillClient } = await import("./bitrefill-client.mjs");
       const bf = new BitrefillClient({ apiKey: "dummy_test_key" });
@@ -1182,12 +1292,14 @@ async function runTests() {
       let acc1PayCalls = 0;
       let acc2PayCalls = 0;
 
+      let sameIp = true;
       const makeMockAccount = ({ acc, bal, totalLimit, totalUsed, ukUsed }) => {
         let curBal = bal;
         let curTotalUsed = totalUsed;
         let curUkUsed = ukUsed;
         let seq = 0;
         return {
+          proxy: "http://proxy" + acc + ":7890",
           isConfigured: () => true,
           getAuthMode: () => "personal_bearer",
           getBalance: async () => ({ balance: curBal, currency: "USD" }),
@@ -1274,6 +1386,9 @@ async function runTests() {
       };
 
       const dualEngine = new CommandEngine({
+        checkExits: (p1, p2) => checkProxyExits(p1, p2, async ({ proxyUrl }) => ({
+          status: 200, text: sameIp || proxyUrl === p1 ? "192.0.2.1" : "192.0.2.2",
+        })),
         db,
         monitorStore,
         bitrefillClients: {
@@ -1323,6 +1438,27 @@ async function runTests() {
       assert.match(rAcc2GbPrep.replies[0], /今日剩余限额: 10\/15 笔/);
       assert.match(rAcc2GbPrep.replies[0], /下次恢复时间: 12-11 11:19 \(\+1笔\)/);
 
+      const blocked = await dualEngine.handleMessage({
+        text: `@小六机器人 ${rAcc2GbPrep.replies[1]}`,
+        chatId: "Card库存管理", senderName: "Guldan-Warlock", isGroup: true,
+      });
+      assert.match(blocked, /出口 IP 相同/);
+      assert.equal(acc1PayCalls + acc2PayCalls, 0);
+      assert.equal(db.getBitrefillOrder("inv_acc2_1").status, "pending_confirm");
+      sameIp = false;
+      const checkExits = dualEngine.checkExits;
+      dualEngine.checkExits = async (p1, p2) => {
+        await checkExits(p1, p2);
+        dualEngine.bitrefillClients[2].proxy = "http://replacement:7890";
+      };
+      const changed = await dualEngine.handleMessage({
+        text: `@小六机器人 ${rAcc2GbPrep.replies[1]}`,
+        chatId: "Card库存管理", senderName: "Guldan-Warlock", isGroup: true,
+      });
+      assert.match(changed, /检测期间代理已变更/);
+      assert.equal(acc1PayCalls + acc2PayCalls, 0);
+      assert.equal(db.getBitrefillOrder("inv_acc2_1").status, "pending_confirm");
+      dualEngine.checkExits = checkExits;
       const rAcc2GbDone = await dualEngine.handleMessageEx({
         text: `@小六机器人 ${rAcc2GbPrep.replies[1]}`,
         chatId: "Card库存管理",

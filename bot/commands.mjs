@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   formatFaceValue,
   getBrandMeta,
@@ -9,7 +10,7 @@ import {
 } from "./catalog.mjs";
 import { getShanghaiTimeParts } from "./db.mjs";
 import { queryCountryOverview, queryQuote } from "./pricing.mjs";
-import { extractInvoicePayment } from "./bitrefill-client.mjs";
+import { extractInvoicePayment, checkProxyExits, validateProxies } from "./bitrefill-client.mjs";
 
 const SEP = "--------------------";
 
@@ -26,6 +27,32 @@ function formatShortTimeCN(iso) {
   if (Number.isNaN(d.getTime())) return String(iso);
   const full = getShanghaiTimeParts(d).dateTime;
   return full.slice(5, 16);
+}
+
+function quotaSource(q) {
+  if (q.observation) return "（官网校正后估算）";
+  if (q.needsReview) return "（订单估算，官网读数已过期）";
+  return "（订单估算）";
+}
+
+function quotaUpdate(q) {
+  if (q.observation) return `官网下次更新: ${formatShortTimeCN(q.observation.updateAt)}，届时请复核`;
+  if (q.needsReview) return "官网更新时间已到，请重新核对限额";
+  return q.nextRestoreAt
+    ? `下次恢复时间: ${formatShortTimeCN(q.nextRestoreAt)} (+${q.nextRestoreCount || 1}笔)`
+    : "过去24小时未查到已交付订单";
+}
+
+function balanceQuota(q, label) {
+  if (!q) return `${label}: 获取失败`;
+  const obs = q.observation;
+  return [
+    `${label}: ${q.remaining}/${q.limit} 笔${quotaSource(q)}`,
+    obs ? `官网记录: ${formatShortTimeCN(obs.at)} 剩余 ${obs.remaining} 笔` : null,
+    obs ? `仅按订单估算剩余 ${q.orderRemaining} 笔` : null,
+    q.depositCount ? `近24小时含余额充值 ${q.depositCount} 笔` : null,
+    quotaUpdate(q),
+  ].filter(Boolean).join("\n");
 }
 
 function money(n) {
@@ -308,6 +335,8 @@ function buildHelpText(defaultMargin, feePct) {
     SEP,
     "Bitrefill 采购 (仅指定群内店主 @机器人 可用):",
     "  余额 / 余额-1 / 余额-2",
+    "  账号-1 充值 10 / 账号-2 充值 10（USD 余额，USDT / BSC）",
+    "  校正限额-2 剩余笔数 YYYY-MM-DD HH:mm（官网下次更新时间，北京时间）",
     "  采购-1 AT 10 [数量] [入库]  (账号1，可简写「采购」)",
     "  采购 GB 5+20 [套数] [入库]  (多面值合单一键采购)",
     "  采购 GB 25  (无单档位自动拆成 20+5 合单采购)",
@@ -417,7 +446,7 @@ function formatQuoteReply(q, skuStats, actor) {
 }
 
 export class CommandEngine {
-  constructor({ db, monitorStore, config, bitrefillClient = null, bitrefillClients = null }) {
+  constructor({ db, monitorStore, config, bitrefillClient = null, bitrefillClients = null, checkExits = checkProxyExits }) {
     this.db = db;
     this.monitorStore = monitorStore;
     this.config = config;
@@ -426,6 +455,7 @@ export class CommandEngine {
       2: bitrefillClients?.[2] || null,
     };
     this.bitrefill = this.bitrefillClients[1];
+    this.checkExits = checkExits;
     this.defaultBrand = config.defaultBrand || "apple";
   }
 
@@ -443,6 +473,41 @@ export class CommandEngine {
     return Number(account) === 2
       ? this.config.bitrefill?.dailyLimit2 || 15
       : this.config.bitrefill?.dailyLimit || 25;
+  }
+
+  _quotaKey2() {
+    const client = this._getBitrefillClient(2);
+    const identity = client?.apiId || client?.apiKey;
+    return identity ? "bf_quota_2_" + createHash("sha256").update(identity).digest("hex") : null;
+  }
+
+  _quotaObservation(account) {
+    if (Number(account) !== 2) return null;
+    const key = this._quotaKey2();
+    const raw = key && this.db.getSetting(key);
+    if (!raw) return null;
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+
+  _recordQuota2(tokens) {
+    const key = this._quotaKey2();
+    if (!key) return "账号2未配置";
+    if (tokens.length === 2 && tokens[1] === "清除") {
+      this.db.setSetting(key, "");
+      return "已清除账号2的官网限额记录，恢复订单估算。";
+    }
+    const [, count, date, time] = tokens;
+    const limit = this._getAccountDailyLimit(2);
+    const remaining = Number(count);
+    const at = Date.now();
+    const updateAt = Date.parse(`${date}T${time}:00+08:00`);
+    if (tokens.length !== 4 || !/^\d+$/.test(count) || remaining > limit ||
+        !Number.isFinite(updateAt) || formatTimeCN(updateAt).slice(0, 16) !== `${date} ${time}` ||
+        updateAt <= at || updateAt > at + 86400000) {
+      return `格式: 校正限额-2 剩余笔数 YYYY-MM-DD HH:mm\n剩余笔数须为 0 至 ${limit}，请填写未来24小时内的官网下次更新时间（北京时间）。`;
+    }
+    this.db.setSetting(key, JSON.stringify({ limit, remaining, at, updateAt }));
+    return `已记录账号2官网剩余 ${remaining}/${limit} 笔，${date} ${time} 更新后请复核。校正仅影响本地估算，不能提高官网限额。\n发送「校正限额-2 清除」可撤销。`;
   }
 
   _getUkDailyLimit() {
@@ -486,6 +551,7 @@ export class CommandEngine {
       return { reply: main, replies: [main] };
     }
 
+    if (res.deposit) return { reply: null, replies: [], deposit: res.deposit };
     const baseText = String(res.text || "").trim();
     if (!baseText) return { reply: null, replies: [] };
     const main = `${baseText}\n${this._buildTodoFooter()}`;
@@ -512,6 +578,7 @@ export class CommandEngine {
     isGroup = false,
     isDirectCommand = false,
     botNameOverride = "",
+    depositBridge = false,
   }) {
     const activeBotName = botNameOverride || this.config.wechat?.botName || "";
     const { text: cleanText, mentioned } = stripAtPrefix(text, activeBotName);
@@ -646,6 +713,23 @@ export class CommandEngine {
     }
 
     // ==================== Bitrefill 采购指令（三重安全门禁，支持双账号 采购-1 / 采购-2 / 余额-1 / 余额-2） ====================
+    if (cmd === "充值" || /^账号-\d+$/.test(cmd)) {
+      if (!isGroup || !mentioned || !activeBotName ||
+          !String(text).trim().startsWith("@" + activeBotName)) return null;
+      const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
+      if (!gate.ok) return gate.reply;
+      const depositMatch = cleanText.match(/^账号-([12])[ \t]+充值[ \t]+([0-9]{1,4}(?:\.[0-9]{1,2})?)(?: *USDT)?$/i);
+      const amount = depositMatch?.[2];
+      if (!amount || Number(amount) <= 0 || Number(amount) > 2000)
+        return "请指定账号，发送「@机器人 账号-1 充值 10」或「@机器人 账号-2 充值 10」。金额须大于 0，最多两位小数，实际限额以官网为准。";
+      if (!depositBridge) return "充值二维码需要新版 Windows 微信桥接端。";
+      return { deposit: { account: Number(depositMatch[1]), currency: "USD", method: "usdt_bsc", amount: Number(amount).toFixed(2) } };
+    }
+    if (cmd === "校正限额-2") {
+      const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
+      if (!gate.ok) return gate.reply;
+      return this._recordQuota2(tokens);
+    }
     const balMatch = cmd.match(/^(余额|查余额|bf余额|bitrefill余额)(?:-([12]))?$/u);
     if (balMatch) {
       const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
@@ -1670,12 +1754,12 @@ export class CommandEngine {
       const [bal, quota, bal2, quota2] = await Promise.all([
         client.getBalance({ preferredCurrency: "USD" }),
         typeof client.getDailyPurchaseQuota === "function"
-          ? client.getDailyPurchaseQuota({ dailyLimit }).catch(() => null)
+          ? client.getDailyPurchaseQuota({ dailyLimit, quotaObservation: this._quotaObservation(accNo) }).catch(() => null)
           : Promise.resolve(null),
         client2 ? client2.getBalance({ preferredCurrency: "USD" }).catch(() => null) : Promise.resolve(null),
         client2 && typeof client2.getDailyPurchaseQuota === "function"
           ? client2
-              .getDailyPurchaseQuota({ dailyLimit: this._getAccountDailyLimit(2) })
+              .getDailyPurchaseQuota({ dailyLimit: this._getAccountDailyLimit(2), quotaObservation: this._quotaObservation(2) })
               .catch(() => null)
           : Promise.resolve(null),
       ]);
@@ -1703,9 +1787,7 @@ export class CommandEngine {
         acc2Lines = [
           SEP,
           `账号2余额: ${bal2 ? `${formatPayAmount(bal2.balance, bal2.currency)}${cny2 !== null ? ` (约 ¥${money(cny2)})` : ""}` : "(获取失败)"}`,
-          quota2
-            ? `账号2今日限额: ${quota2.remaining}/${quota2.limit} 笔${quota2.nextRestoreAt ? ` (下次恢复 ${formatShortTimeCN(quota2.nextRestoreAt)})` : " (已满额)"}`
-            : null,
+          balanceQuota(quota2, "账号2今日限额"),
         ].filter(Boolean);
       }
 
@@ -1719,13 +1801,11 @@ export class CommandEngine {
         title,
         `#${formatPayAmount(bal.balance, bal.currency)}${estCny !== null ? ` (约 ¥${money(estCny)})` : ""}`,
         SEP,
-        quota
-          ? `今日剩余限额: ${quota.remaining}/${quota.limit} 笔${quota.nextRestoreAt ? ` (下次恢复 ${formatShortTimeCN(quota.nextRestoreAt)})` : " (已满额)"}`
-          : null,
+        balanceQuota(quota, "今日剩余限额"),
         otherText ? `其他子账户: ${otherText}` : null,
         `接口模式: ${client.getAuthMode() === "business_basic" ? "Business API" : "Personal API"}`,
         `单笔限额: 最多 ${this.config.bitrefill?.maxQty || 5} 张 / $${this.config.bitrefill?.maxAmountUsd || 200}`,
-        `独立代理: ${accNo === 2 ? (this.config.bitrefill?.proxy2 || this.config.bitrefill?.proxy ? "已启用" : "直连") : this.config.bitrefill?.proxy ? "已启用" : "直连"}`,
+        `独立代理: ${client.proxy ? "已启用" : "直连"}`,
         primaryHint,
         ...acc2Lines,
         SEP,
@@ -1966,6 +2046,9 @@ export class CommandEngine {
     }
 
     try {
+      if (this._hasSecondBitrefillAccount()) {
+        validateProxies(this.bitrefillClients[1]?.proxy, this.bitrefillClients[2].proxy, true);
+      }
       const product = await client.resolveProduct({ brand, country, isTest });
       if (!product.inStock) {
         return `----Bitrefill 当前缺货${accTag}------\n${product.name} 目前无库存，请稍后再试。`;
@@ -2014,6 +2097,7 @@ export class CommandEngine {
           ? client
               .getDailyPurchaseQuota({
                 dailyLimit,
+                quotaObservation: this._quotaObservation(accNo),
                 productId: isUkApple ? product.id : "",
                 productDailyLimit: isUkApple ? ukDailyLimit : 0,
               })
@@ -2039,10 +2123,8 @@ export class CommandEngine {
             ukQuota.nextRestoreAt
               ? `英国区下次恢复: ${formatShortTimeCN(ukQuota.nextRestoreAt)} (+${ukQuota.nextRestoreCount || 1}张)`
               : "英国区下次恢复: 已满额",
-            `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔`,
-            quotaInfo.nextRestoreAt
-              ? `下次恢复时间: ${formatShortTimeCN(quotaInfo.nextRestoreAt)} (+${quotaInfo.nextRestoreCount || 1}笔)`
-              : "下次恢复时间: 已满额",
+            `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔${quotaSource(quotaInfo)}`,
+            quotaUpdate(quotaInfo),
             canSwitchHint,
             SEP,
             `操作人: ${actor}`,
@@ -2056,10 +2138,8 @@ export class CommandEngine {
             `----今日总限额不足${accTag}------`,
             specLine,
             SEP,
-            `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔 (本单需 ${quantity} 笔)`,
-            quotaInfo.nextRestoreAt
-              ? `下次恢复时间: ${formatShortTimeCN(quotaInfo.nextRestoreAt)} (+${quotaInfo.nextRestoreCount || 1}笔)`
-              : "下次恢复时间: 已满额",
+            `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔${quotaSource(quotaInfo)} (本单需 ${quantity} 笔)`,
+            quotaUpdate(quotaInfo),
             ukQuota ? `英国区今日剩余: ${ukQuota.remaining}/${ukQuota.limit} 张` : null,
             canSwitchHint,
             SEP,
@@ -2125,12 +2205,10 @@ export class CommandEngine {
 
       const quotaLow = Boolean(quotaInfo && quotaInfo.remaining < quantity);
       const quotaRemainLine = quotaInfo
-        ? `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔${quotaLow ? " ⚠️限额不足" : ""}`
+        ? `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔${quotaSource(quotaInfo)}${quotaLow ? " ⚠️限额不足" : ""}`
         : "今日剩余限额: (获取失败)";
       const quotaRestoreLine = quotaInfo
-        ? quotaInfo.nextRestoreAt
-          ? `下次恢复时间: ${formatShortTimeCN(quotaInfo.nextRestoreAt)} (+${quotaInfo.nextRestoreCount || 1}笔)`
-          : "下次恢复时间: 已满额"
+        ? quotaUpdate(quotaInfo)
         : "下次恢复时间: (获取失败)";
 
       const ttlSec = this.config.bitrefill?.confirmTtlSec || 180;
@@ -2283,7 +2361,7 @@ export class CommandEngine {
       }
       lines.push(
         quotaInfo
-          ? `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔`
+          ? `今日剩余限额: ${quotaInfo.remaining}/${quotaInfo.limit} 笔${quotaSource(quotaInfo)}`
           : "今日剩余限额: (获取失败)"
       );
     }
@@ -2317,8 +2395,22 @@ export class CommandEngine {
         : "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
     }
 
-    // 原子抢占支付锁，杜绝并发/重复点击导致双扣款
-    const claim = this.db.claimBitrefillOrderForPay(idToken);
+    // 在抢锁前探测两条线路。故障时保留待确认状态，检测期间取消、过期仍由数据库拦截。
+    const expired = Date.now() > Date.parse(previewOrder?.expires_at);
+    if (previewOrder?.status === "pending_confirm" && !expired && this._hasSecondBitrefillAccount()) {
+      const { 1: first, 2: second } = this.bitrefillClients;
+      const p1 = first?.proxy;
+      const p2 = second.proxy;
+      try {
+        await this.checkExits(p1, p2);
+        if (first?.proxy !== p1 || second.proxy !== p2) throw new Error("检测期间代理已变更，请重新确认");
+      } catch (err) {
+        return `----Bitrefill 已暂停付款------\n${err.message}。本次未提交扣款，修复后可在有效期内重新确认。`;
+      }
+    }
+
+    // 始终使用检测前的账单 ID，避免等待期间确认码被复用。
+    const claim = this.db.claimBitrefillOrderForPay(previewOrder?.invoice_id || idToken);
     if (!claim.ok) {
       if (claim.reason === "not_found") {
         return `----未找到待确认单------\n确认码/账单号「${idToken}」不存在。`;
@@ -2455,6 +2547,7 @@ export class CommandEngine {
             ? client
                 .getDailyPurchaseQuota({
                   dailyLimit,
+                  quotaObservation: this._quotaObservation(accNo),
                   productId: isUkApple ? orderRec.product_id : "",
                   productDailyLimit: isUkApple ? this._getUkDailyLimit() : 0,
                   extraDeliveredOrders: extraDelivered,
