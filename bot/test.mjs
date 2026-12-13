@@ -7,6 +7,7 @@ import { InventoryDB, getShanghaiTimeParts } from "./db.mjs";
 import { MonitorDataStore } from "./pricing.mjs";
 import { CommandEngine, stripAtPrefix } from "./commands.mjs";
 import { BitrefillClient } from "./bitrefill-client.mjs";
+import { BarkMonitor, parseBarkUrl, maskBarkUrl } from "./bark-monitor.mjs";
 import { parseWeChatPayload } from "./wechat-adapter.mjs";
 import { createBotRuntime } from "./server.mjs";
 
@@ -1602,6 +1603,209 @@ async function runTests() {
         isGroup: true,
       });
       assert.match(prepGlue.replies[0], /Apple United Kingdom 30 GBP \[20×1\+5×2\] × 共3张/);
+    });
+
+    await test("19. Bark 异常监控告警闭环（OOM重启紧急/手动重启静默/锁屏/微信异常/心跳超时/冷却/恢复与HTTP热配置）", async () => {
+      // (a) Bark URL 解析与脱敏
+      const p1 = parseBarkUrl("https://api.day.app/AbCdEf123456/");
+      assert.equal(p1.pushEndpoint, "https://api.day.app/push");
+      assert.equal(p1.deviceKey, "AbCdEf123456");
+      const p2 = parseBarkUrl("MyPureDeviceKey999");
+      assert.equal(p2.pushEndpoint, "https://api.day.app/push");
+      assert.equal(p2.deviceKey, "MyPureDeviceKey999");
+      assert.match(maskBarkUrl("https://api.day.app/AbCdEf123456"), /AbC\*\*\*\*456/);
+
+      // (b) 监控状态机测试（可控时间 + mock Bark fetch）
+      const monDbPath = path.join(tmpDir, "bark_mon.db");
+      const monDb = new InventoryDB(monDbPath);
+      const sentPushes = [];
+      let fakeNow = Date.parse("2026-12-13T03:00:00Z");
+      const mockBarkFetch = async (url, opts) => {
+        sentPushes.push({ url, body: JSON.parse(opts.body) });
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ code: 200, message: "success" }),
+        };
+      };
+
+      const monCfg = {
+        monitor: {
+          enabled: true,
+          barkUrl: "https://api.day.app/TestKey123456",
+          heartbeatTimeoutSec: 75,
+          cooldownSec: 900,
+          memoryWarnMb: 350,
+          group: "微信机器人",
+          notifyManualRestart: true,
+          preventSleep: true,
+        },
+      };
+
+      try {
+        // 首次启动无历史生命周期记录，不发重启告警，但写入 status=running
+        const m1 = new BarkMonitor({ db: monDb, config: monCfg, fetchImpl: mockBarkFetch, nowFn: () => fakeNow });
+        const boot1 = await m1.handleStartup();
+        assert.equal(boot1.notified, false);
+        assert.equal(sentPushes.length, 0);
+
+        // 模拟 OOM / 强杀重启（未调 markCleanShutdown，直接新实例 handleStartup）-> 紧急通知 timeSensitive
+        fakeNow += 10_000;
+        const m2 = new BarkMonitor({ db: monDb, config: monCfg, fetchImpl: mockBarkFetch, nowFn: () => fakeNow });
+        const bootOom = await m2.handleStartup();
+        assert.equal(bootOom.notified, true);
+        assert.equal(bootOom.type, "unexpected_restart");
+        assert.equal(sentPushes[sentPushes.length - 1].body.level, "timeSensitive");
+        assert.match(sentPushes[sentPushes.length - 1].body.title, /异常重启/);
+
+        // 模拟手动优雅重启（调 markCleanShutdown 后新实例 handleStartup）-> 静默提示 passive
+        m2.markCleanShutdown();
+        fakeNow += 5_000;
+        const m3 = new BarkMonitor({ db: monDb, config: monCfg, fetchImpl: mockBarkFetch, nowFn: () => fakeNow });
+        const bootManual = await m3.handleStartup();
+        assert.equal(bootManual.notified, true);
+        assert.equal(bootManual.type, "manual_restart");
+        assert.equal(sentPushes[sentPushes.length - 1].body.level, "passive");
+        assert.match(sentPushes[sentPushes.length - 1].body.title, /重启上线/);
+
+        // Win10 正常心跳上报
+        await m3.recordBridgeHeartbeat({
+          botName: "岑",
+          hostName: "WIN10-NAS",
+          health: { screenLocked: false, wechatAlive: true, wechatWindowOk: true, sendFailStreak: 0 },
+        });
+        const countAfterNormal = sentPushes.length;
+
+        // Win10 自动锁屏 -> 立刻触发紧急告警；20 秒后再次上报仍在锁屏 -> 冷却期内不刷屏
+        fakeNow += 20_000;
+        await m3.recordBridgeHeartbeat({
+          botName: "岑",
+          hostName: "WIN10-NAS",
+          health: { screenLocked: true, wechatAlive: true, wechatWindowOk: true, sendFailStreak: 0 },
+        });
+        assert.equal(sentPushes.length, countAfterNormal + 1);
+        assert.match(sentPushes[sentPushes.length - 1].body.title, /锁屏/);
+        assert.equal(sentPushes[sentPushes.length - 1].body.level, "timeSensitive");
+
+        fakeNow += 20_000;
+        await m3.recordBridgeHeartbeat({
+          botName: "岑",
+          hostName: "WIN10-NAS",
+          health: { screenLocked: true, wechatAlive: true, wechatWindowOk: true, sendFailStreak: 0 },
+        });
+        assert.equal(sentPushes.length, countAfterNormal + 1, "冷却期内重复锁屏不应刷屏");
+
+        // 解锁恢复 -> 自动发恢复通知
+        fakeNow += 30_000;
+        await m3.recordBridgeHeartbeat({
+          botName: "岑",
+          hostName: "WIN10-NAS",
+          health: { screenLocked: false, wechatAlive: true, wechatWindowOk: true, sendFailStreak: 0 },
+        });
+        assert.equal(sentPushes.length, countAfterNormal + 2);
+        assert.match(sentPushes[sentPushes.length - 1].body.title, /解锁恢复/);
+        assert.equal(sentPushes[sentPushes.length - 1].body.level, "active");
+
+        // PC 微信闪退 + 发信连续失败告警
+        fakeNow += 20_000;
+        await m3.recordBridgeHeartbeat({
+          botName: "岑",
+          hostName: "WIN10-NAS",
+          health: {
+            screenLocked: false,
+            wechatAlive: false,
+            wechatWindowOk: false,
+            sendFailStreak: 2,
+            lastSendError: "window closed",
+          },
+        });
+        assert.equal(sentPushes.length, countAfterNormal + 4);
+        assert.match(sentPushes[sentPushes.length - 2].body.title, /PC 微信异常离线/);
+        assert.match(sentPushes[sentPushes.length - 1].body.title, /连续发信失败/);
+
+        // 心跳超时（80 秒无新心跳）-> 触发掉线告警
+        fakeNow += 80_000;
+        await m3.checkTick({ rssBytes: 120 * 1024 * 1024 });
+        assert.equal(sentPushes.length, countAfterNormal + 5);
+        assert.match(sentPushes[sentPushes.length - 1].body.title, /已掉线/);
+
+        // Win10 重新连回且恢复正常 -> 触发掉线/微信/发信恢复通知
+        fakeNow += 20_000;
+        await m3.recordBridgeHeartbeat({
+          botName: "岑",
+          hostName: "WIN10-NAS",
+          health: { screenLocked: false, wechatAlive: true, wechatWindowOk: true, sendFailStreak: 0 },
+        });
+        assert.equal(m3.activeAlerts.size, 0);
+        assert.ok(sentPushes.slice(-3).some((p) => /已恢复在线/.test(p.body.title)));
+      } finally {
+        monDb.close();
+      }
+
+      // (c) HTTP 接口热配置保存 + 测试推送 + 心跳下发 barkUrl/preventSleep
+      const httpPushes = [];
+      const monRuntime = await createBotRuntime(
+        {
+          BOT_PORT: "0",
+          BOT_HOST: "127.0.0.1",
+          BOT_DB_PATH: path.join(tmpDir, "http_mon.db"),
+          WECHAT_MODE: "off",
+        },
+        {
+          monitorFetch: async (url, opts) => {
+            httpPushes.push({ url, body: JSON.parse(opts.body) });
+            return {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify({ code: 200, message: "success" }),
+            };
+          },
+        }
+      );
+      await monRuntime.start();
+      const base = `http://127.0.0.1:${monRuntime.server.address().port}`;
+      try {
+        const cfgResp = await fetch(`${base}/api/monitor/config`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            barkUrl: "https://api.day.app/DemoBarkKey888",
+            enabled: true,
+            notifyManualRestart: true,
+            preventSleep: true,
+            heartbeatTimeoutSec: 60,
+            cooldownSec: 600,
+          }),
+        }).then((r) => r.json());
+        assert.equal(cfgResp.ok, true);
+        assert.equal(cfgResp.monitor.configured, true);
+        assert.match(cfgResp.monitor.barkUrlMasked, /Dem\*\*\*\*888/);
+
+        const testResp = await fetch(`${base}/api/monitor/test`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        }).then((r) => r.json());
+        assert.equal(testResp.ok, true);
+        assert.equal(httpPushes.length, 1);
+        assert.match(httpPushes[0].body.title, /测试成功/);
+
+        const hbResp = await fetch(`${base}/api/bridge/heartbeat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            botName: "岑",
+            hostName: "WIN10",
+            listenChats: ["Card库存管理"],
+            health: { screenLocked: false, wechatAlive: true, wechatWindowOk: true, sendFailStreak: 0 },
+          }),
+        }).then((r) => r.json());
+        assert.equal(hbResp.ok, true);
+        assert.equal(hbResp.monitor.barkUrl, "https://api.day.app/DemoBarkKey888");
+        assert.equal(hbResp.monitor.preventSleep, true);
+      } finally {
+        await monRuntime.stop();
+      }
     });
 
     console.log(`\n🎉 全部 ${passed} 项端到端自测通过！`);

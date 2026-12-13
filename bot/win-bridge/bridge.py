@@ -9,6 +9,7 @@ Windows PC 微信 -> 飞牛 NAS 礼品卡机器人桥接脚本
 
 import collections
 import concurrent.futures
+import ctypes
 import inspect
 import json
 import os
@@ -19,11 +20,13 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
-BRIDGE_VERSION = "1.4.1"
+BRIDGE_VERSION = "1.5.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "bridge_config.json")
+BARK_CACHE_PATH = os.path.join(BASE_DIR, "bridge_bark_cache.json")
 # 显式绕过 Windows 系统代理/PAC，确保局域网直连 NAS 毫秒级响应
 _DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -37,6 +40,8 @@ def load_config():
         "console_token": os.environ.get("BOT_CONSOLE_TOKEN", ""),
         "poll_interval_sec": 0.3,
         "min_send_interval_sec": 0.5,
+        "bark_url": os.environ.get("BARK_URL", ""),
+        "prevent_sleep": True,
     }
     if os.path.exists(CONFIG_PATH):
         try:
@@ -89,6 +94,128 @@ def split_long_text(text, max_len=2000):
     return chunks
 
 
+def set_prevent_sleep(enable=True):
+    """通过 Windows SetThreadExecutionState 防止 Win10 空闲自动息屏锁屏"""
+    if os.name != "nt":
+        return False
+    try:
+        ES_CONTINUOUS = 0x80000000
+        ES_SYSTEM_REQUIRED = 0x00000001
+        ES_DISPLAY_REQUIRED = 0x00000002
+        flags = (
+            ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+            if enable
+            else ES_CONTINUOUS
+        )
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+        return True
+    except Exception:
+        return False
+
+
+def is_windows_screen_locked():
+    """检测 Win10 是否处于锁屏 / 黑屏安全桌面 / 会话不可交互状态"""
+    if os.name != "nt":
+        return False
+    # 1. OpenInputDesktop 检测输入桌面（锁屏/UAC/RDP断开时通常返回 0）
+    try:
+        user32 = ctypes.windll.user32
+        DESKTOP_SWITCHDESKTOP = 0x0100
+        h_desk = user32.OpenInputDesktop(0, False, DESKTOP_SWITCHDESKTOP)
+        if not h_desk:
+            return True
+        try:
+            user32.CloseDesktop(h_desk)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+    # 2. 辅以进程检测 LogonUI.exe（Windows 锁屏界面进程）
+    try:
+        import psutil  # type: ignore
+
+        for proc in psutil.process_iter(["name"]):
+            pname = str(proc.info.get("name") or "").lower()
+            if pname == "logonui.exe":
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def check_wechat_health(wx_obj):
+    """检测 PC 微信进程与主窗口句柄是否仍存活"""
+    wechat_alive = True
+    window_ok = True
+    try:
+        import psutil  # type: ignore
+
+        found = False
+        for proc in psutil.process_iter(["name"]):
+            pname = str(proc.info.get("name") or "").lower()
+            if pname in ("weixin.exe", "wechat.exe"):
+                found = True
+                break
+        wechat_alive = found
+    except Exception:
+        pass
+
+    if not wechat_alive:
+        return False, False
+
+    if os.name == "nt" and wx_obj is not None:
+        try:
+            gui = getattr(wx_obj, "_gui", None)
+            hwnd = getattr(gui, "hwnd", None) or getattr(gui, "_hwnd", None)
+            if isinstance(hwnd, int) and hwnd > 0:
+                user32 = ctypes.windll.user32
+                if not user32.IsWindow(hwnd):
+                    window_ok = False
+        except Exception:
+            pass
+    return wechat_alive, window_ok
+
+
+def send_bark_direct(bark_url, title, body, group="微信机器人", level="timeSensitive", sound="alarm"):
+    """Win10 端离线兜底直推 Bark（用于 NAS 3457 端口掉线/容器宕机时独立报警）"""
+    raw = str(bark_url or "").strip().rstrip("/")
+    if not raw:
+        return False
+    if not re.match(r"^https?://", raw, re.IGNORECASE):
+        raw = f"https://api.day.app/{raw.lstrip('/')}"
+    try:
+        u = urllib.parse.urlparse(raw)
+        segs = [s for s in u.path.split("/") if s]
+        if not segs:
+            return False
+        device_key = urllib.parse.unquote(segs[-1])
+        prefix = "/" + "/".join(segs[:-1]) if len(segs) > 1 else ""
+        push_url = f"{u.scheme}://{u.netloc}{prefix}/push"
+        payload = {
+            "device_key": device_key,
+            "title": str(title),
+            "body": str(body),
+            "group": str(group or "微信机器人"),
+            "level": str(level or "timeSensitive"),
+            "isArchive": 1,
+        }
+        if sound and level == "timeSensitive":
+            payload["sound"] = sound
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            push_url,
+            data=data,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return 200 <= resp.status < 300
+    except Exception as exc:
+        print(f"[Bark兜底推送失败] {exc}", flush=True)
+        return False
+
+
 class WinWeChatBridge:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -108,6 +235,43 @@ class WinWeChatBridge:
         self._stop_event = threading.Event()
         self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="wx-worker")
         self._send_supports_exact = False
+        self._send_fail_streak = 0
+        self._last_send_error = ""
+        self._prevent_sleep = bool(cfg.get("prevent_sleep", True))
+        self._bark_cache = self._load_bark_cache()
+        if cfg.get("bark_url"):
+            self._bark_cache["bark_url"] = str(cfg.get("bark_url")).strip()
+        self._nas_fail_streak = 0
+        self._nas_down_since = 0.0
+        self._nas_last_alert_at = 0.0
+
+    def _load_bark_cache(self):
+        data = {"bark_url": "", "cooldown_sec": 900, "group": "微信机器人"}
+        if os.path.exists(BARK_CACHE_PATH):
+            try:
+                with open(BARK_CACHE_PATH, "r", encoding="utf-8") as f:
+                    cached = json.load(f)
+                if isinstance(cached, dict):
+                    data.update(cached)
+            except Exception:
+                pass
+        return data
+
+    def _save_bark_cache(self, bark_url="", cooldown_sec=900, group="微信机器人"):
+        changed = (
+            self._bark_cache.get("bark_url") != bark_url
+            or self._bark_cache.get("cooldown_sec") != cooldown_sec
+            or self._bark_cache.get("group") != group
+        )
+        self._bark_cache["bark_url"] = bark_url
+        self._bark_cache["cooldown_sec"] = cooldown_sec
+        self._bark_cache["group"] = group
+        if changed:
+            try:
+                with open(BARK_CACHE_PATH, "w", encoding="utf-8") as f:
+                    json.dump(self._bark_cache, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
 
     def _ensure_pywin32_ready(self):
         """修复全新 Win10 上 pywin32 312 缺失 mfc140u.dll 导致 import win32ui 失败的问题"""
@@ -328,9 +492,21 @@ class WinWeChatBridge:
                         res = self.wx.SendMsg(chunk, who=chat_name)
                 except TypeError:
                     res = self.wx.SendMsg(chunk, chat_name)
+                except Exception as exc:
+                    ok_all = False
+                    self._send_fail_streak += 1
+                    self._last_send_error = str(exc)
+                    print(f"[发送异常] [{chat_name}] {exc}", flush=True)
+                    self._last_sent_at = time.time()
+                    continue
                 if res is not None and hasattr(res, "success") and not bool(res):
                     ok_all = False
-                    print(f"[发送失败] [{chat_name}] {getattr(res, 'message', res)}")
+                    self._send_fail_streak += 1
+                    self._last_send_error = str(getattr(res, "message", res))
+                    print(f"[发送失败] [{chat_name}] {self._last_send_error}", flush=True)
+                else:
+                    self._send_fail_streak = 0
+                    self._last_send_error = ""
                 self._last_sent_at = time.time()
         return ok_all
 
@@ -424,8 +600,12 @@ class WinWeChatBridge:
     def _heartbeat_loop(self):
         host = socket.gethostname()
         while not self._stop_event.is_set():
+            if self._prevent_sleep:
+                set_prevent_sleep(True)
+            screen_locked = is_windows_screen_locked()
+            wechat_alive, wechat_window_ok = check_wechat_health(self.wx)
             try:
-                post_json(
+                resp = post_json(
                     f"{self.cfg['nas_url']}/api/bridge/heartbeat",
                     {
                         "botName": self.bot_name,
@@ -433,18 +613,79 @@ class WinWeChatBridge:
                         "libName": self.lib_name,
                         "hostName": host,
                         "version": BRIDGE_VERSION,
+                        "health": {
+                            "screenLocked": screen_locked,
+                            "wechatAlive": wechat_alive,
+                            "wechatWindowOk": wechat_window_ok,
+                            "sendFailStreak": self._send_fail_streak,
+                            "lastSendError": self._last_send_error,
+                            "preventSleep": self._prevent_sleep,
+                        },
                     },
                     token=self.cfg.get("console_token", ""),
                     timeout=8,
                 )
+                # 同步 NAS 后台配置的 Bark 兜底参数与防息屏开关
+                mon = resp.get("monitor") if isinstance(resp, dict) else None
+                if isinstance(mon, dict):
+                    if "preventSleep" in mon:
+                        next_ps = bool(mon["preventSleep"])
+                        if next_ps != self._prevent_sleep:
+                            self._prevent_sleep = next_ps
+                            set_prevent_sleep(self._prevent_sleep)
+                    bark_url = str(mon.get("barkUrl") or self.cfg.get("bark_url") or "").strip()
+                    cooldown_sec = max(60, int(mon.get("cooldownSec") or 900))
+                    group = str(mon.get("group") or "微信机器人").strip()
+                    self._save_bark_cache(bark_url, cooldown_sec, group)
+
+                # 若此前因 NAS 端口掉线发过兜底报警，恢复后发一条恢复通知
+                if self._nas_down_since > 0 and self._nas_last_alert_at > 0:
+                    dur_sec = max(1, int(time.time() - self._nas_down_since))
+                    burl = self._bark_cache.get("bark_url") or self.cfg.get("bark_url")
+                    if burl:
+                        send_bark_direct(
+                            burl,
+                            "✅ NAS 微信机器人端口已恢复连接",
+                            f"Win10 桥接已重新连上 {self.cfg['nas_url']}（小号: {self.bot_name or '-'}，中断约 {dur_sec} 秒）。",
+                            group=self._bark_cache.get("group", "微信机器人"),
+                            level="active",
+                            sound="",
+                        )
+                self._nas_fail_streak = 0
+                self._nas_down_since = 0.0
+                self._nas_last_alert_at = 0.0
             except Exception as exc:
-                print(f"[心跳失败] 无法连接 NAS ({self.cfg['nas_url']}): {exc}")
+                self._nas_fail_streak += 1
+                now = time.time()
+                if self._nas_down_since == 0.0:
+                    self._nas_down_since = now
+                print(f"[心跳失败 #{self._nas_fail_streak}] 无法连接 NAS ({self.cfg['nas_url']}): {exc}", flush=True)
+                # 连续 2 次心跳失败（约 40 秒连不上 NAS 3457）：直接从 Win10 兜底推送 Bark 告警
+                burl = self._bark_cache.get("bark_url") or self.cfg.get("bark_url")
+                cooldown = max(60, int(self._bark_cache.get("cooldown_sec") or 900))
+                if self._nas_fail_streak >= 2 and burl and (now - self._nas_last_alert_at >= cooldown):
+                    ok = send_bark_direct(
+                        burl,
+                        "🚨 NAS 机器人端口 3457 掉线/不可达",
+                        f"Win10 桥接已连续 {self._nas_fail_streak} 次无法连接 {self.cfg['nas_url']}。\n"
+                        f"可能原因: card-monitor-bot 容器崩溃/OOM 停止、端口掉线或内网中断。\n"
+                        f"错误信息: {exc}",
+                        group=self._bark_cache.get("group", "微信机器人"),
+                        level="timeSensitive",
+                        sound="alarm",
+                    )
+                    if ok:
+                        self._nas_last_alert_at = now
+                        print("[Bark] 已从 Win10 端发送 NAS 失联告警通知", flush=True)
             self._stop_event.wait(20)
 
     def run(self):
         if not self.all_targets:
             print("[错误] bridge_config.json 中 listen_chats 不能为空，请至少填写一个群名。")
             sys.exit(1)
+
+        if self._prevent_sleep and set_prevent_sleep(True):
+            print("[护航] 已开启 Win10 防自动息屏（同时保留锁屏实时 Bark 报警）", flush=True)
 
         # 先检查 NAS 连通性（显式绕过系统代理直连局域网）
         try:

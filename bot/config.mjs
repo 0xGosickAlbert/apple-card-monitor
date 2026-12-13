@@ -104,6 +104,16 @@ export async function loadBotConfig(overrides = {}) {
       pollAttempts: Math.max(3, Math.min(30, Math.floor(parseNumber(env.BITREFILL_POLL_ATTEMPTS, 15)))),
       pollIntervalMs: Math.max(500, Math.min(5000, Math.floor(parseNumber(env.BITREFILL_POLL_INTERVAL_MS, 1800)))),
     },
+    monitor: {
+      enabled: parseBool(env.BARK_ENABLED, true),
+      barkUrl: (env.BARK_URL || env.BARK_KEY || "").trim(),
+      heartbeatTimeoutSec: Math.max(30, Math.min(600, parseNumber(env.MONITOR_HEARTBEAT_TIMEOUT_SEC, 75))),
+      cooldownSec: Math.max(60, Math.min(86400, parseNumber(env.MONITOR_COOLDOWN_SEC, 900))),
+      memoryWarnMb: Math.max(100, Math.min(4096, parseNumber(env.MONITOR_MEMORY_WARN_MB, 350))),
+      group: (env.BARK_GROUP || "微信机器人").trim(),
+      notifyManualRestart: parseBool(env.MONITOR_NOTIFY_MANUAL_RESTART, true),
+      preventSleep: parseBool(env.MONITOR_PREVENT_SLEEP, true),
+    },
     wechat: {
       mode: ["ws", "webhook", "both", "off"].includes(rawMode) ? rawMode : "off",
       padUrl: wechatPadUrl,

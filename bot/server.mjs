@@ -7,6 +7,7 @@ import { InventoryDB, getShanghaiTimeParts } from "./db.mjs";
 import { MonitorDataStore } from "./pricing.mjs";
 import { CommandEngine } from "./commands.mjs";
 import { BitrefillClient } from "./bitrefill-client.mjs";
+import { BarkMonitor, parseBarkUrl } from "./bark-monitor.mjs";
 import { WeChatPadAdapter } from "./wechat-adapter.mjs";
 import { getBrandMeta, getCountryMeta } from "./catalog.mjs";
 
@@ -160,7 +161,11 @@ function buildConsoleHtml() {
         <button class="tab" id="tabInv" onclick="switchTab('inv')">📦 库存汇总</button>
         <button class="tab" id="tabLogs" onclick="switchTab('logs')">📋 操作流水</button>
       </div>
-      <div id="panelBridge"></div>
+      <div id="panelBridge">
+        <div id="bridgeStatusBox"></div>
+        <div id="monitorConfigBox" style="margin-top:12px;"></div>
+        <div id="monitorLogsBox" style="margin-top:10px;"></div>
+      </div>
       <div id="panelBitrefill" style="display:none;">
         <div id="bfRecordsBox"></div>
         <div id="bfConfigBox" style="margin-top:14px;"></div>
@@ -247,6 +252,70 @@ function switchTab(name) {
 }
 
 let bfConfigRendered = false;
+let monitorConfigRendered = false;
+
+function renderMonitorConfigForm(mc) {
+  const el = document.getElementById('monitorConfigBox');
+  if (!el) return;
+  el.innerHTML =
+    '<div class="box" style="margin-bottom:0;">' +
+      '<div style="font-size:13px;font-weight:700;margin-bottom:8px;">🔔 Bark 异常监控告警（容器OOM重启 / 端口掉线 / Win10锁屏 / 微信异常）</div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
+        '<div style="grid-column:1 / -1;"><div class="sub">Bark 推送地址或 Device Key（留空不变；支持 https://api.day.app/你的Key 或自建地址）</div><input id="monBarkUrl" type="password" placeholder="' + (mc.configured ? ('已配置: ' + esc(mc.barkUrlMasked) + '（如需更换请粘贴新地址）') : '粘贴 https://api.day.app/你的BarkKey') + '" style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div>' +
+        '<div><div class="sub">心跳超时(秒) / 冷却(秒)</div><div style="display:flex;gap:6px;"><input id="monTimeoutSec" type="number" min="30" max="600" value="' + esc(mc.heartbeatTimeoutSec || 75) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /><input id="monCooldownSec" type="number" min="60" max="86400" value="' + esc(mc.cooldownSec || 900) + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div></div>' +
+        '<div><div class="sub">内存预警(MB) / 通知分组</div><div style="display:flex;gap:6px;"><input id="monMemWarn" type="number" min="100" max="4096" value="' + esc(mc.memoryWarnMb || 350) + '" style="width:92px;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /><input id="monGroup" value="' + esc(mc.group || '微信机器人') + '" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12px;" /></div></div>' +
+        '<div style="grid-column:1 / -1;display:flex;gap:14px;flex-wrap:wrap;">' +
+          '<label class="sub" style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="monEnabled" type="checkbox" ' + (mc.enabled !== false ? 'checked' : '') + ' /> 启用 Bark 监控告警</label>' +
+          '<label class="sub" style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="monManualRestart" type="checkbox" ' + (mc.notifyManualRestart !== false ? 'checked' : '') + ' /> 手动重启发静默上线提示</label>' +
+          '<label class="sub" style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="monPreventSleep" type="checkbox" ' + (mc.preventSleep !== false ? 'checked' : '') + ' /> Win10 开启防自动息屏</label>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+        '<span id="monCfgMsg" class="sub">Win10 桥接自动同步 Bark 地址，NAS 3457 掉线也能直推告警。</span>' +
+        '<div style="display:flex;gap:6px;">' +
+          '<button class="qbtn" onclick="sendBarkTest()">🔔 发送测试通知</button>' +
+          '<button class="btn" onclick="saveMonitorConfig()">保存并立即生效</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  monitorConfigRendered = true;
+}
+
+async function saveMonitorConfig() {
+  const msgEl = document.getElementById('monCfgMsg');
+  const payload = {
+    enabled: document.getElementById('monEnabled').checked,
+    notifyManualRestart: document.getElementById('monManualRestart').checked,
+    preventSleep: document.getElementById('monPreventSleep').checked,
+    heartbeatTimeoutSec: Number(document.getElementById('monTimeoutSec').value) || 75,
+    cooldownSec: Number(document.getElementById('monCooldownSec').value) || 900,
+    memoryWarnMb: Number(document.getElementById('monMemWarn').value) || 350,
+    group: document.getElementById('monGroup').value.trim() || '微信机器人'
+  };
+  const urlVal = document.getElementById('monBarkUrl').value.trim();
+  if (urlVal) payload.barkUrl = urlVal;
+  if (msgEl) msgEl.textContent = '保存中...';
+  const res = await api('/api/monitor/config', { method: 'POST', body: JSON.stringify(payload) });
+  if (res.ok) {
+    document.getElementById('monBarkUrl').value = '';
+    monitorConfigRendered = false;
+    if (msgEl) msgEl.textContent = '✅ 已保存并生效！';
+    refreshAll();
+  } else {
+    if (msgEl) msgEl.textContent = '❌ 保存失败: ' + (res.error || '未知错误');
+  }
+}
+
+async function sendBarkTest() {
+  const msgEl = document.getElementById('monCfgMsg');
+  const urlVal = document.getElementById('monBarkUrl') ? document.getElementById('monBarkUrl').value.trim() : '';
+  if (msgEl) msgEl.textContent = '发送测试推送中...';
+  const res = await api('/api/monitor/test', { method: 'POST', body: JSON.stringify(urlVal ? { barkUrl: urlVal } : {}) });
+  if (msgEl) {
+    msgEl.textContent = res.ok ? '✅ 测试通知已发送，请查看手机 Bark！' : ('❌ 发送失败: ' + (res.error || '请检查 Bark 地址'));
+  }
+  refreshAll();
+}
 
 async function copyText(text, btn) {
   try {
@@ -393,8 +462,15 @@ async function refreshAll() {
     const br = st.bridge || {};
     const brOk = Boolean(br.online);
     const bf = st.bitrefill || {};
+    const mon = st.monitor || {};
+    const activeAlerts = mon.activeAlerts || [];
+    const monPillCls = !mon.configured ? 'warn' : (activeAlerts.length ? 'warn' : 'ok');
+    const monPillText = !mon.configured
+      ? '未配置'
+      : (activeAlerts.length ? ('告警中(' + activeAlerts.length + ')') : ('正常(' + (mon.rssMb || 0) + 'MB)'));
     document.getElementById('statusBadges').innerHTML =
       '<span class="pill ' + (brOk ? 'ok' : 'warn') + '">Win10桥接: ' + (brOk ? '在线 (' + esc(br.botName || br.libName || 'PC微信') + ')' : '等待连接') + '</span>' +
+      '<span class="pill ' + monPillCls + '">Bark监控: ' + esc(monPillText) + '</span>' +
       '<span class="pill ' + (bf.configured ? 'ok' : 'warn') + '">Bitrefill: ' + (bf.configured ? (bf.adminCount > 0 ? '就绪(店主白名单' + bf.adminCount + '人)' : '未绑店主白名单') : '未配置Key') + '</span>' +
       '<span class="pill">监控数据: ' + esc(st.monitorUpdatedAt ? new Date(st.monitorUpdatedAt).toLocaleString('zh-CN') : '未加载') + '</span>' +
       '<span class="pill">在库总数: ' + esc(inv.totalCards) + ' 张</span>';
@@ -405,8 +481,22 @@ async function refreshAll() {
     const chats = br.recentChats || [];
     const batUrl = '/api/bridge/download/start_bridge.bat' + tokenSuffix('?');
     const pyUrl = '/api/bridge/download/bridge.py' + tokenSuffix('?');
+    const bh = mon.bridgeHealth || {};
+    const healthLine = brOk
+      ? ('桌面: ' + (bh.screenLocked ? '🔒已锁屏' : '🟢已解锁') +
+         ' ｜ PC微信: ' + (bh.wechatAlive && bh.wechatWindowOk ? '🟢正常' : '🚨异常') +
+         ' ｜ 防息屏: ' + (bh.preventSleep !== false ? '已开启' : '未开启') +
+         ' ｜ 容器内存: ' + esc(mon.rssMb || 0) + ' MB')
+      : ('容器内存: ' + esc(mon.rssMb || 0) + ' MB ｜ 已运行 ' + esc(Math.round((mon.uptimeSec || 0) / 60)) + ' 分钟');
+    const alertBanner = activeAlerts.length
+      ? '<div class="box" style="background:#fef2f2;border-color:#fecaca;color:#991b1b;">' +
+          '<strong>🚨 当前活跃异常告警 (' + activeAlerts.length + ')</strong>' +
+          activeAlerts.map(a => '<div class="sub" style="color:#991b1b;">• ' + esc(a.title) + ' — ' + esc(a.summary) + '（持续 ' + esc(a.durationText) + '）</div>').join('') +
+        '</div>'
+      : '';
 
-    document.getElementById('panelBridge').innerHTML =
+    document.getElementById('bridgeStatusBox').innerHTML =
+      alertBanner +
       '<div class="box ' + (brOk ? 'ok' : '') + '">' +
         '<div style="font-size:13.5px;font-weight:700;margin-bottom:4px;">' +
           (brOk ? '🟢 Win10 PC 微信桥接已在线' : '🟡 等待 Win10 虚拟机启动桥接脚本') +
@@ -414,12 +504,13 @@ async function refreshAll() {
         '<div class="sub" style="' + (brOk ? 'color:#065f46;' : '') + '">' +
           '小号昵称: <strong class="mono">' + esc(br.botName || '待连接自动识别') + '</strong> ｜ 驱动: <span class="mono">' + esc(br.libName || '-') + '</span><br/>' +
           '监听群聊: <span class="mono">' + esc((br.listenChats || []).join(', ') || '尚未上报') + '</span><br/>' +
+          '健康状态: ' + healthLine + '<br/>' +
           '最近心跳: ' + esc(br.lastHeartbeatAt ? new Date(br.lastHeartbeatAt).toLocaleString('zh-CN') : '无') + ' ｜ 收消息 ' + esc(br.totalMessages || 0) + ' / 回复 ' + esc(br.totalReplies || 0) +
         '</div>' +
       '</div>' +
       '<div class="box">' +
         '<div style="font-size:13px;font-weight:600;margin-bottom:6px;">🚀 Win10 虚拟机一键对接（仅需下载 1 个文件）</div>' +
-        '<div class="sub" style="margin-bottom:10px;">在飞牛 Win10 虚拟机浏览器打开本页 → 点击下方按钮下载 <span class="mono">start_bridge.bat</span> 并双击运行（脚本会自动下载最新 <span class="mono">bridge.py</span>、安装 <span class="mono">wxauto4</span> 并连接已登录的小号 PC 微信）。</div>' +
+        '<div class="sub" style="margin-bottom:10px;">在飞牛 Win10 虚拟机浏览器打开本页 → 点击下方按钮下载 <span class="mono">start_bridge.bat</span> 并双击运行（脚本会自动拉取最新 <span class="mono">bridge.py</span>、启用防息屏与 Bark 断连监控，并连接已登录的小号 PC 微信）。</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
           '<a class="btn" href="' + batUrl + '" download="start_bridge.bat">⬇️ 下载一键启动脚本 (start_bridge.bat)</a>' +
           '<a class="qbtn" href="' + pyUrl + '" download="bridge.py">📄 单独下载 bridge.py</a>' +
@@ -447,6 +538,21 @@ async function refreshAll() {
           }).join('') +
           '</tbody></table>'
         : '<p class="sub">Win10 桥接启动并在群里 @机器人 发消息后，此处会自动显示最近活跃会话。</p>');
+
+    if (!monitorConfigRendered) {
+      renderMonitorConfigForm(mon);
+    }
+    const monLogs = mon.recentNotifications || [];
+    const monLogsEl = document.getElementById('monitorLogsBox');
+    if (monLogsEl) {
+      monLogsEl.innerHTML = monLogs.length
+        ? '<div class="sec-title"><span>最近 Bark 推送记录</span></div><table><thead><tr><th>时间</th><th>通知标题</th><th>结果</th></tr></thead><tbody>' +
+          monLogs.slice(0, 6).map(n =>
+            '<tr><td class="mono">' + esc((n.time || '').slice(5, 16)) + '</td><td>' + esc(n.title) + '</td><td>' + (n.ok ? '✅成功' : ('❌' + esc(n.error || '失败'))) + '</td></tr>'
+          ).join('') +
+          '</tbody></table>'
+        : '';
+    }
 
     // 1.5 Bitrefill 采购兑换码独立管理页（无需入库）
     const bfRecords = (bfData && bfData.records) || [];
@@ -552,7 +658,12 @@ setInterval(refreshAll, 15000);
 
 export async function createBotRuntime(
   configOverrides = {},
-  { bitrefillClient: customBitrefill = null, bitrefillClients: customBitrefillClients = null } = {}
+  {
+    bitrefillClient: customBitrefill = null,
+    bitrefillClients: customBitrefillClients = null,
+    barkMonitor: customBarkMonitor = null,
+    monitorFetch: customMonitorFetch = null,
+  } = {}
 ) {
   const config = await loadBotConfig(configOverrides);
   const db = new InventoryDB(config.dbPath);
@@ -646,6 +757,39 @@ export async function createBotRuntime(
       // ignore
     }
   }
+
+  // 从 SQLite 恢复后台网页保存的 Bark 监控热配置（免改 NAS .env，重启不丢失）
+  const savedMonRaw = db.getSetting("monitor_settings", "");
+  if (savedMonRaw) {
+    try {
+      const savedMon = JSON.parse(savedMonRaw);
+      if (savedMon && typeof savedMon === "object") {
+        if (typeof savedMon.enabled === "boolean") config.monitor.enabled = savedMon.enabled;
+        if (savedMon.barkUrl !== undefined) config.monitor.barkUrl = String(savedMon.barkUrl || "").trim();
+        if (Number(savedMon.heartbeatTimeoutSec) > 0) {
+          config.monitor.heartbeatTimeoutSec = Math.max(30, Math.min(600, Math.floor(Number(savedMon.heartbeatTimeoutSec))));
+        }
+        if (Number(savedMon.cooldownSec) > 0) {
+          config.monitor.cooldownSec = Math.max(60, Math.min(86400, Math.floor(Number(savedMon.cooldownSec))));
+        }
+        if (Number(savedMon.memoryWarnMb) > 0) {
+          config.monitor.memoryWarnMb = Math.max(100, Math.min(4096, Math.floor(Number(savedMon.memoryWarnMb))));
+        }
+        if (savedMon.group) config.monitor.group = String(savedMon.group).trim();
+        if (typeof savedMon.notifyManualRestart === "boolean") {
+          config.monitor.notifyManualRestart = savedMon.notifyManualRestart;
+        }
+        if (typeof savedMon.preventSleep === "boolean") {
+          config.monitor.preventSleep = savedMon.preventSleep;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const barkMonitor =
+    customBarkMonitor || new BarkMonitor({ db, config, fetchImpl: customMonitorFetch });
 
   const maskApiKey = (k) => {
     const s = String(k || "");
@@ -745,6 +889,7 @@ export async function createBotRuntime(
         const latest = monitorStore.getSafe();
         const inv = db.getInventorySummary();
         const totalCards = inv.reduce((s, r) => s + Number(r.count || 0), 0);
+        const monSnap = barkMonitor.getStatusSnapshot();
         return sendJson(res, 200, {
           ok: true,
           wechatMode: config.wechat.mode,
@@ -752,6 +897,8 @@ export async function createBotRuntime(
           bridgeOnline: getBridgeSnapshot().online,
           monitorUpdatedAt: latest?.generatedAt || null,
           totalCards,
+          rssMb: monSnap.rssMb,
+          activeAlerts: monSnap.activeAlerts.length,
         });
       }
 
@@ -792,6 +939,7 @@ export async function createBotRuntime(
             wechat: wechat.getStatus(),
             bridge: getBridgeSnapshot(),
             bitrefill: getSafeBitrefillConfig(),
+            monitor: barkMonitor.getStatusSnapshot(),
           });
         }
 
@@ -1036,6 +1184,78 @@ export async function createBotRuntime(
           return;
         }
 
+        // Bark 监控热配置保存与测试推送
+        if (req.method === "POST" && pathname === "/api/monitor/config") {
+          const raw = await readRequestBody(req);
+          const body = raw ? JSON.parse(raw) : {};
+          if (body.barkUrl !== undefined) {
+            const val = String(body.barkUrl || "").trim();
+            if (val && !parseBarkUrl(val)) {
+              return sendJson(res, 400, { ok: false, error: "Bark 地址格式无效（示例: https://api.day.app/你的Key）" });
+            }
+            config.monitor.barkUrl = val;
+          }
+          if (typeof body.enabled === "boolean") config.monitor.enabled = body.enabled;
+          if (typeof body.notifyManualRestart === "boolean") {
+            config.monitor.notifyManualRestart = body.notifyManualRestart;
+          }
+          if (typeof body.preventSleep === "boolean") config.monitor.preventSleep = body.preventSleep;
+          if (Number(body.heartbeatTimeoutSec) > 0) {
+            config.monitor.heartbeatTimeoutSec = Math.max(30, Math.min(600, Math.floor(Number(body.heartbeatTimeoutSec))));
+          }
+          if (Number(body.cooldownSec) > 0) {
+            config.monitor.cooldownSec = Math.max(60, Math.min(86400, Math.floor(Number(body.cooldownSec))));
+          }
+          if (Number(body.memoryWarnMb) > 0) {
+            config.monitor.memoryWarnMb = Math.max(100, Math.min(4096, Math.floor(Number(body.memoryWarnMb))));
+          }
+          if (body.group !== undefined) {
+            config.monitor.group = String(body.group || "").trim() || "微信机器人";
+          }
+
+          db.setSetting("monitor_settings", JSON.stringify(config.monitor));
+          db.logOp({
+            action: "monitor_config",
+            actor: "console-admin",
+            summary: `更新 Bark 监控配置（${barkMonitor.isConfigured() ? "已启用" : "未启用/未配URL"}）`,
+          });
+          return sendJson(res, 200, { ok: true, monitor: barkMonitor.getStatusSnapshot() });
+        }
+
+        if (req.method === "POST" && pathname === "/api/monitor/test") {
+          const raw = await readRequestBody(req);
+          const body = raw ? JSON.parse(raw) : {};
+          const prevUrl = config.monitor.barkUrl;
+          const prevEnabled = config.monitor.enabled;
+          try {
+            if (body.barkUrl) {
+              const testUrl = String(body.barkUrl).trim();
+              if (!parseBarkUrl(testUrl)) {
+                return sendJson(res, 400, { ok: false, error: "Bark 地址格式无效" });
+              }
+              config.monitor.barkUrl = testUrl;
+              config.monitor.enabled = true;
+            }
+            const monSnap = barkMonitor.getStatusSnapshot();
+            const resPush = await barkMonitor.sendBark({
+              title: "🔔 微信机器人 Bark 监控测试成功",
+              body: [
+                "这是一条来自飞牛 NAS 微信机器人的测试通知。",
+                `Win10 桥接: ${monSnap.bridgeHealth.online ? `在线 (${monSnap.bridgeHealth.botName || "PC微信"})` : "离线/待连接"}`,
+                `容器内存: ${monSnap.rssMb} MB`,
+                `检测项: 容器OOM重启 / 端口掉线 / Win10锁屏 / 微信异常`,
+              ].join("\n"),
+              level: "active",
+            });
+            return sendJson(res, resPush.ok ? 200 : 400, resPush);
+          } finally {
+            if (body.barkUrl) {
+              config.monitor.barkUrl = prevUrl;
+              config.monitor.enabled = prevEnabled;
+            }
+          }
+        }
+
         // Win10 PC 微信桥接心跳
         if (req.method === "POST" && pathname === "/api/bridge/heartbeat") {
           const raw = await readRequestBody(req);
@@ -1048,7 +1268,22 @@ export async function createBotRuntime(
           if (body.libName) bridgeState.libName = String(body.libName).trim();
           if (body.hostName) bridgeState.hostName = String(body.hostName).trim();
           if (body.version) bridgeState.version = String(body.version).trim();
-          return sendJson(res, 200, { ok: true, serverTime: bridgeState.lastHeartbeatAt });
+
+          await barkMonitor.recordBridgeHeartbeat(body).catch((err) => {
+            console.warn("⚠️ 处理心跳健康检查失败:", err.message);
+          });
+
+          const monCfg = barkMonitor.getSettings();
+          return sendJson(res, 200, {
+            ok: true,
+            serverTime: bridgeState.lastHeartbeatAt,
+            monitor: {
+              barkUrl: barkMonitor.isConfigured() ? monCfg.barkUrl : "",
+              cooldownSec: monCfg.cooldownSec,
+              group: monCfg.group,
+              preventSleep: monCfg.preventSleep,
+            },
+          });
         }
 
         // Win10 PC 微信桥接消息转发（执行群内 @机器人 门禁与白名单）
@@ -1234,18 +1469,28 @@ export async function createBotRuntime(
     monitorStore,
     engine,
     wechat,
+    barkMonitor,
     server,
     async start() {
       await new Promise((resolve) => server.listen(config.port, config.host, resolve));
       wechat.start();
+      barkMonitor.handleStartup().catch((err) => {
+        console.warn("⚠️ Bark 启动通知异常:", err.message);
+      });
+      barkMonitor.start(15000);
       console.log(`🤖 Apple 礼品卡机器人服务已启动: http://${config.host}:${config.port}`);
       console.log(`   SQLite 库路径: ${config.dbPath}`);
       if (db.logsDir) {
         console.log(`   本地 CSV 台账目录: ${db.logsDir}`);
       }
       console.log(`   监控数据源路径: ${config.monitorDataPath}`);
+      if (barkMonitor.isConfigured()) {
+        console.log(`   🔔 Bark 异常监控已启用 (${barkMonitor.getStatusSnapshot().barkUrlMasked})`);
+      }
     },
     async stop() {
+      barkMonitor.markCleanShutdown();
+      barkMonitor.stop();
       wechat.stop();
       await new Promise((resolve) => server.close(resolve));
       db.close();
