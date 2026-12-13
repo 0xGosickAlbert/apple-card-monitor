@@ -53,12 +53,12 @@ echo.
 
 :config_done
 
-:: 3. 从 NAS 自动同步最新 bridge.py
+:: 3. 从 NAS 自动同步最新 bridge.py（兼容 Windows 记事本 UTF-8 BOM 并绕过系统代理）
 set "NAS_URL="
-for /f "usebackq delims=" %%i in (`python -c "import json; print(json.load(open('bridge_config.json',encoding='utf-8')).get('nas_url',''))"`) do set "NAS_URL=%%i"
+for /f "usebackq delims=" %%i in (`python -c "import json; print(json.load(open('bridge_config.json',encoding='utf-8-sig')).get('nas_url',''))"`) do set "NAS_URL=%%i"
 if not "%NAS_URL%"=="" (
     echo [同步] 正在从 %NAS_URL% 获取最新 bridge.py ...
-    curl -fsSL "%NAS_URL%/api/bridge/download/bridge.py" -o "bridge.py.tmp" >nul 2>&1
+    curl --noproxy "*" -fsSL "%NAS_URL%/api/bridge/download/bridge.py" -o "bridge.py.tmp" >nul 2>&1
     if not errorlevel 1 (
         move /y "bridge.py.tmp" "bridge.py" >nul
         echo [同步] bridge.py 已更新至最新版。
