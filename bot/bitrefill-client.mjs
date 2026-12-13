@@ -401,8 +401,11 @@ export class BitrefillClient {
           return parsed;
         }
 
-        const errorCode = String(parsed?.error_code || parsed?.error || "").trim();
-        const msg = String(parsed?.message || `HTTP ${resp.status}`).trim();
+        const errObj = parsed?.error && typeof parsed.error === "object" ? parsed.error : null;
+        const errorCode = String(
+          parsed?.error_code || errObj?.status || (typeof parsed?.error === "string" ? parsed.error : "")
+        ).trim();
+        const msg = String(errObj?.message || parsed?.message || `HTTP ${resp.status}`).trim();
         const apiErr = new BitrefillApiError(msg, {
           status: resp.status,
           errorCode,
@@ -1100,5 +1103,107 @@ export class BitrefillClient {
     );
 
     return { invoice, cards };
+  }
+
+  /**
+   * 官方余额充值接口（POST /v2/accounts/deposit）
+   * 默认 USD 账户余额 + BNB Smart Chain USDT (usdt_bsc)，返回官方链上收款地址与精确应付 USDT 数量
+   */
+  async createDepositInvoice({ currency = "USD", paymentMethod = "usdt_bsc", amount } = {}) {
+    const cur = String(currency || "USD").trim().toUpperCase();
+    const method = String(paymentMethod || "usdt_bsc").trim().toLowerCase();
+    const amt = Number(amount);
+    if (cur !== "USD") {
+      throw new BitrefillApiError(`暂仅支持 USD 账户余额充值（收到: ${cur}）`, { errorCode: "invalid_currency" });
+    }
+    if (method !== "usdt_bsc") {
+      throw new BitrefillApiError(`暂仅支持 BSC 链 USDT 充值（收到: ${method}）`, { errorCode: "invalid_method" });
+    }
+    if (!Number.isFinite(amt) || amt <= 0 || amt > 2000) {
+      throw new BitrefillApiError("充值金额须大于 0 且不超过 2000", { errorCode: "invalid_amount" });
+    }
+
+    const res = await this._request("/accounts/deposit", {
+      method: "POST",
+      body: {
+        currency: cur,
+        payment_method: method,
+        amount: Number(amt.toFixed(2)),
+      },
+      retries: 1,
+    });
+
+    const data = res?.data || res || {};
+    const pay = data?.payment || {};
+    const invoiceId = String(data?.id || "").trim();
+    const address = String(pay?.address || "").trim();
+    const retMethod = String(pay?.method || "").trim().toLowerCase();
+    const retPayCurrency = String(pay?.currency || "").trim().toUpperCase();
+    const payStatus = String(pay?.status || "").trim().toLowerCase();
+
+    if (!invoiceId || retMethod !== "usdt_bsc" || retPayCurrency !== "USDT") {
+      throw new BitrefillApiError("官方充值单网络或币种校验未通过，已中止出码", {
+        errorCode: "invalid_deposit_response",
+        raw: data,
+      });
+    }
+    if (payStatus && payStatus !== "unpaid") {
+      throw new BitrefillApiError(`充值单状态异常 (${payStatus})，已中止出码`, {
+        errorCode: "invalid_deposit_status",
+        raw: data,
+      });
+    }
+    if (!/^0x[a-fA-F0-9]{40}$/.test(address) || /^0x0{40}$/i.test(address)) {
+      throw new BitrefillApiError("官方返回的 BSC 收款地址无效，已中止出码", {
+        errorCode: "invalid_deposit_address",
+        raw: data,
+      });
+    }
+
+    const rawAmtStr = String(pay?.amount ?? "").trim();
+    let usdtNum = Number(rawAmtStr);
+    if (!Number.isFinite(usdtNum) || usdtNum <= 0) {
+      const decimals = Number.isFinite(Number(pay?.decimals)) ? Number(pay.decimals) : 6;
+      const baseNum = Number(pay?.amount_base ?? pay?.price);
+      if (Number.isFinite(baseNum) && baseNum > 0) {
+        usdtNum = baseNum / Math.pow(10, decimals);
+      }
+    }
+    if (!Number.isFinite(usdtNum) || usdtNum <= 0) {
+      throw new BitrefillApiError("官方返回的 USDT 应付金额无效，已中止出码", {
+        errorCode: "invalid_deposit_amount",
+        raw: data,
+      });
+    }
+
+    // 保留至少 2 位小数，同时不截断超过 2 位的有效尾数（例如 10.000000 -> 10.00，10.015000 -> 10.015）
+    let usdtAmount = rawAmtStr && /^\d+(?:\.\d+)?$/.test(rawAmtStr)
+      ? rawAmtStr.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "")
+      : String(usdtNum);
+    if (!usdtAmount.includes(".")) {
+      usdtAmount = `${usdtAmount}.00`;
+    } else if (usdtAmount.split(".")[1].length === 1) {
+      usdtAmount = `${usdtAmount}0`;
+    }
+
+    const priceUsd = Number.isFinite(Number(pay?.price_usd)) ? Number(pay.price_usd) : Number(amt.toFixed(2));
+    this._balanceCache = null;
+
+    return {
+      invoiceId,
+      email: String(data?.user?.email || "").trim(),
+      currency: cur,
+      method: retMethod,
+      payCurrency: retPayCurrency,
+      amountRequested: Number(amt.toFixed(2)),
+      usdtAmount,
+      rawUsdtAmount: rawAmtStr || usdtAmount,
+      priceUsd,
+      address,
+      expiresAt: String(pay?.expires_at || "").trim(),
+      expirationMinutes: Number(pay?.expiration_minutes) || 0,
+      status: payStatus || "unpaid",
+      raw: data,
+    };
   }
 }

@@ -127,22 +127,10 @@ docker compose up -d --build bot
    - 默认已内置发送限频（`BOT_MIN_SEND_INTERVAL_MS=1200`）、群白名单隔离、重启自动忽略 90 秒前旧消息，避免异常刷屏或重复出卡。
 3. **接口格式差异排查**：若你部署的 WeChatPadPro 分支发送接口不是 `MsgItem` 数组格式，可将 `.env` 中的 `WECHAT_SEND_FORMAT` 改为 `flat`（`{ ToUserName, Content }`）或 `camel`（`{ toUserName, content }`），并在内网控制台「微信状态」页实时查看报错信息。
 
-## Bitrefill 个人账号充值二维码（Windows 桥接）
+## Bitrefill 余额充值二维码（官方 API + Windows 桥接发图）
 
-在指定群内由已授权店主发送 `@机器人 账号-1 充值 10` 或 `@机器人 账号-2 充值 10`。必须指定账号，金额支持两位小数。使用对应账号各自的专用 Edge 登录会话，选择 USD 余额与 BNB Smart Chain 上的 USDT。机器人只创建收款单，绝不操作钱包。官网报价须和指定数量一致，否则停止发图。二维码在桥接电脑本地生成，只编码当次官网收款地址。扫码后须自行核对网络、地址和金额，切勿重复转账。
+在指定群内由已授权店主发送 `@机器人 账号-1 充值 10` 或 `@机器人 账号-2 充值 10`（金额支持两位小数，最大 2000，默认 **USD 余额** + **BNB Smart Chain USDT (`usdt_bsc`)**）。
 
-### 首次使用
-
-1. NAS 和 Windows 须使用配套的新版本。在 Windows 桥接目录中，将 `bridge_config.json` 的 `deposit_email` 填为账号 1 的 Bitrefill 登录邮箱，`deposit_email_2` 填为账号 2 的不同邮箱，`bot_name` 填为群内实际机器人昵称。若 Win10 需要走代理或做双账号 IP 隔离，可分别填写 `deposit_proxy` 与 `deposit_proxy_2`（支持 `http://` / `https://` / `socks5://`，例如复用飞牛 Mihomo 独立端口 `http://192.168.31.23:17891` 与 `17892`，两个账号不能填同一个代理）。确保电脑装有 Microsoft Edge 或 Google Chrome（脚本会自动按 Edge → Chrome → Chromium 顺序识别，也可填 `deposit_browser` 指定），微信驱动支持 `SendFiles` 或 `SendImage`。
-2. 双击新版 `start_bridge.bat` 会自动安装 `playwright` 和 `qrcode[pil]`；也可以在桥接目录手动安装后，分别执行登录命令：
-
-```powershell
-python -m pip install "playwright>=1.51,<2" "qrcode[pil]>=7.4,<9"
-python bridge.py --deposit-login 1
-python bridge.py --deposit-login 2
-```
-
-3. 在弹出的专用浏览器窗口分别登录对应账号（已配 `deposit_proxy` / `deposit_proxy_2` 时会自动走各自独立节点），核对邮箱，再回到终端按回车。登录失效后重复对应账号的登录命令。登录目录为 `%LOCALAPPDATA%\CardBot\bitrefill-1` 和 `%LOCALAPPDATA%\CardBot\bitrefill-2`，不要共享该目录。
-4. 启动新版桥接。若 NAS 尚未更新，请勿通过旧启动脚本同步覆盖本地新版。未配置或网页校验失败时，机器人只发错误提示。同一账号的请求之间至少间隔 60 秒。遇到超时先核查官网是否已有账单。
-
-官网操作依赖可见的币种、网络、金额、继续按钮、收款地址、账单号及邮箱。页面改版或信息不完整会中止流程。微信仅支持 Windows 桥接模式，控制台及 WeChatPadPro 不生成付款单。
+- **纯官方 API 建单（零浏览器）**：NAS 端直接复用对应账号的 Bitrefill API Key 与独立双代理（`proxy` / `proxy2`，双账号模式建单前自动做出口 IP 隔离检测），调用官方 `POST /v2/accounts/deposit` 获取精确收款地址、应付 USDT 数量、绑定邮箱、账单尾号与有效时间。
+- **Win10 本地秒级出码**：Win10 桥接端（`bridge.py >= 1.7.0`）不再需要 Playwright / Edge 登录，仅需极轻量的 `qrcode[pil]`（新版 `start_bridge.bat` 会自动安装）。收到 NAS 返回的官方地址后在本地生成 `USDT-BSC.png` 二维码发到群里，同时附带核对文本。
+- **安全护栏**：仅限授权群 + 必 `@机器人` + 店主白名单；同账号 60 秒防连点；已发地址防重复使用；二维码只编码当次官方 BSC 收款地址，使用 Binance Wallet 扫码后请手动核对网络（BSC）并输入对应 USDT 金额，切勿重复转账。

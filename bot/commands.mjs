@@ -457,6 +457,9 @@ export class CommandEngine {
     this.bitrefill = this.bitrefillClients[1];
     this.checkExits = checkExits;
     this.defaultBrand = config.defaultBrand || "apple";
+    this._lastDepositAt = new Map();
+    this._issuedDepositAddresses = new Set();
+    this._depositBusy = false;
   }
 
   _getBitrefillClient(account = 1) {
@@ -551,7 +554,10 @@ export class CommandEngine {
       return { reply: main, replies: [main] };
     }
 
-    if (res.deposit) return { reply: null, replies: [], deposit: res.deposit };
+    if (res.deposit) {
+      const depText = String(res.deposit.text || "").trim() || null;
+      return { reply: depText, replies: depText ? [depText] : [], deposit: res.deposit };
+    }
     const baseText = String(res.text || "").trim();
     if (!baseText) return { reply: null, replies: [] };
     const main = `${baseText}\n${this._buildTodoFooter()}`;
@@ -712,7 +718,7 @@ export class CommandEngine {
       return this.handleTodoAdd({ content, actor, chatId });
     }
 
-    // ==================== Bitrefill 采购指令（三重安全门禁，支持双账号 采购-1 / 采购-2 / 余额-1 / 余额-2） ====================
+    // ==================== Bitrefill 采购指令（三重安全门禁，支持双账号 采购-1 / 采购-2 / 余额-1 / 余额-2 / 账号-1 充值） ====================
     if (cmd === "充值" || /^账号-\d+$/.test(cmd)) {
       if (!isGroup || !mentioned || !activeBotName ||
           !String(text).trim().startsWith("@" + activeBotName)) return null;
@@ -723,7 +729,10 @@ export class CommandEngine {
       if (!amount || Number(amount) <= 0 || Number(amount) > 2000)
         return "请指定账号，发送「@机器人 账号-1 充值 10」或「@机器人 账号-2 充值 10」。金额须大于 0，最多两位小数，实际限额以官网为准。";
       if (!depositBridge) return "充值二维码需要新版 Windows 微信桥接端。";
-      return { deposit: { account: Number(depositMatch[1]), currency: "USD", method: "usdt_bsc", amount: Number(amount).toFixed(2) } };
+      return this.handleBitrefillDeposit({
+        account: Number(depositMatch[1]),
+        amount: Number(amount),
+      });
     }
     if (cmd === "校正限额-2") {
       const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
@@ -1736,6 +1745,96 @@ export class CommandEngine {
 
     const estCny = estUsd !== null && cnyRate > 0 ? Number((estUsd * cnyRate).toFixed(2)) : null;
     return { estUsd, estCny, cnyRate };
+  }
+
+  async handleBitrefillDeposit({ account = 1, amount }) {
+    const accNo = Number(account) === 2 ? 2 : 1;
+    const client = this._getBitrefillClient(accNo);
+    if (!client || typeof client.isConfigured !== "function" || !client.isConfigured()) {
+      return accNo === 2
+        ? "----Bitrefill 账号2 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存账号2 API Key（或在 .env 中配置 BITREFILL_API_KEY_2）。"
+        : "----Bitrefill 未配置------\n请在后台「🛒 Bitrefill 采购」粘贴保存 API Key（或在 .env 中配置 BITREFILL_API_KEY）。";
+    }
+    if (typeof client.createDepositInvoice !== "function") {
+      return "当前 Bitrefill 客户端不支持官方充值接口。";
+    }
+
+    if (this._depositBusy) {
+      return "已有充值请求处理中，请稍候片刻再试。";
+    }
+    const now = Date.now();
+    const lastAt = this._lastDepositAt.get(accNo) || 0;
+    if (now - lastAt < 60_000) {
+      const waitSec = Math.max(1, Math.ceil((60_000 - (now - lastAt)) / 1000));
+      return `账号${accNo} 刚刚已创建过充值单，请先核对上一笔账单（${waitSec} 秒后可再次创建）。`;
+    }
+
+    if (this._hasSecondBitrefillAccount()) {
+      try {
+        await this.checkExits(this.config.bitrefill?.proxy, this.config.bitrefill?.proxy2);
+      } catch (err) {
+        return `----充值前双代理检测未通过------\n${err.message}\n为防账号关联，已暂停创建充值单。`;
+      }
+    }
+
+    this._depositBusy = true;
+    try {
+      const dep = await client.createDepositInvoice({
+        currency: "USD",
+        paymentMethod: "usdt_bsc",
+        amount,
+      });
+
+      const addrKey = dep.address.toLowerCase();
+      if (this._issuedDepositAddresses.has(addrKey)) {
+        return "该充值收款地址已下发过，为防重复转账已拦截，请稍后重试。";
+      }
+      this._issuedDepositAddresses.add(addrKey);
+      if (this._issuedDepositAddresses.size > 500) {
+        const first = this._issuedDepositAddresses.values().next().value;
+        if (first) this._issuedDepositAddresses.delete(first);
+      }
+      this._lastDepositAt.set(accNo, Date.now());
+
+      const expMs = dep.expiresAt ? Date.parse(dep.expiresAt) : NaN;
+      const expStr = Number.isFinite(expMs) ? formatTimeCN(expMs).slice(5, 16) : "";
+      const expDesc = dep.expirationMinutes
+        ? `${dep.expirationMinutes} 分钟${expStr ? ` (截止 ${expStr})` : ""}`
+        : expStr || "以官网为准";
+
+      const lines = [
+        `----Bitrefill 充值账单 (账号${accNo})------`,
+        "#USD 余额充值 · 仅 BNB Smart Chain (BSC)",
+        SEP,
+        `应付金额: ${dep.usdtAmount} USDT`,
+        `收款网络: BNB Smart Chain (BEP-20)`,
+        `收款地址: ${dep.address}`,
+        dep.email ? `绑定邮箱: ${dep.email}` : null,
+        `账单尾号: ${dep.invoiceId.slice(-12)}`,
+        `有效时间: ${expDesc}`,
+        SEP,
+        `二维码只含收款地址，Binance Wallet 扫码后请核对网络(BSC)并输入 ${dep.usdtAmount} USDT，仅限支付一次。`,
+      ].filter(Boolean);
+      const text = lines.join("\n");
+
+      return {
+        deposit: {
+          account: accNo,
+          currency: "USD",
+          method: "usdt_bsc",
+          amount: dep.usdtAmount,
+          address: dep.address,
+          invoiceId: dep.invoiceId,
+          email: dep.email,
+          expiresAt: dep.expiresAt,
+          text,
+        },
+      };
+    } catch (err) {
+      return `----Bitrefill 充值单创建失败 (账号${accNo})------\n原因: ${err.message || err}`;
+    } finally {
+      this._depositBusy = false;
+    }
   }
 
   async handleBitrefillBalance({ actor, account = null }) {
