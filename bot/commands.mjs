@@ -411,7 +411,7 @@ function formatQuoteReply(q, skuStats, actor) {
       lines.push(`  ${i + 1}. ${o.siteName}: $${money(o.calcPayUsd)} (¥${money(cny)})${stockStr}`);
     });
   } else {
-    lines.push("全网状态: 当前 16 站该规格均缺货");
+    lines.push("全网状态: 当前 10 站该规格均缺货");
   }
 
   if (q.splitPlans?.length) {

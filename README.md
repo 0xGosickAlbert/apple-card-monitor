@@ -1,6 +1,6 @@
 # Apple / PlayStation / Xbox / Steam 礼品卡全球实时比价与汇率浮动监控
 
-聚合监控 **16 大礼品卡平台**（Tamana、CryptoRefills、Coinsbee、Tokenstore、CoinGate、ByteTopup、Bitrefill、Kryptomate、BitGift、Recharge、Instant Gaming、Driffle、Turgame、Oyunfor、JB Hi-Fi、Prezzee AU）的全球 **Apple 系列、PlayStation 系列、Xbox 系列、Steam 系列** 礼品卡实时售价、区间自定义面值、真实国际汇率折扣/溢价比例，以及历史价格涨跌浮动（其中 Apple 系列排除 `KR / MY / HK / DM / NA / ZA`，PlayStation 系列排除 `TW` 保留其余全部国家，Xbox 系列保留 `HK / KR / MY` 并排除 `DM / MH / TL / ZW / WW`，Steam 系列仅排除 `DM` 保留其余全部国家）。
+聚合监控 **10 大礼品卡平台**（Statero、CryptoRefills、Coinsbee、CoinGate、ByteTopup、Bitrefill、Kryptomate、BitGift、Turgame、Oyunfor）的全球 **Apple 系列、PlayStation 系列、Xbox 系列、Steam 系列** 礼品卡实时售价、区间自定义面值、真实国际汇率折扣/溢价比例，以及历史价格涨跌浮动（其中 Apple 系列排除 `KR / MY / HK / DM / NA / ZA`，PlayStation 系列排除 `TW` 保留其余全部国家，Xbox 系列保留 `HK / KR / MY` 并排除 `DM / MH / TL / ZW / WW`，Steam 系列仅排除 `DM` 保留其余全部国家）。
 
 ---
 
@@ -40,4 +40,4 @@ npm start
 
 > **关于 Kryptomate / Bitrefill 网页同步**：由于部分站点部署了 Cloudflare 人机盾，可在本地电脑运行 `npm run sync:browser` 并 `git push`，云端定时任务会自动保留并持续比对您的最新快照数据。
 >
-> **NAS Docker 24 小时无人值守部署**：项目提供 [docker/Dockerfile](docker/Dockerfile)、[docker/entrypoint.sh](docker/entrypoint.sh) 与 [docker/docker-compose.example.yml](docker/docker-compose.example.yml)，可在飞牛 fnOS / 群晖等 NAS 中搭配 `mihomo` 固定代理容器每 15 分钟自动采集 16 大平台并推送 `docs/data/browser-cache.json` 触发 GitHub Pages 更新，同时内置内网看板（`:3456`）与 noVNC 应急过盾窗口（`:6080/vnc.html`）。
+> **NAS Docker 24 小时无人值守部署**：项目提供 [docker/Dockerfile](docker/Dockerfile)、[docker/entrypoint.sh](docker/entrypoint.sh) 与 [docker/docker-compose.example.yml](docker/docker-compose.example.yml)，可在飞牛 fnOS / 群晖等 NAS 中搭配 `mihomo` 固定代理容器每 15 分钟自动采集 10 大平台并推送 `docs/data/browser-cache.json` 触发 GitHub Pages 更新，同时内置内网看板（`:3456`）与 noVNC 应急过盾窗口（`:6080/vnc.html`）。

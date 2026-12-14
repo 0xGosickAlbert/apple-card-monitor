@@ -1838,7 +1838,7 @@
         </div>
       </section>
 
-      <!-- 6. 16 大监控平台数据链路状态 -->
+      <!-- 6. 10 大监控平台数据链路状态 -->
       <section class="surface">
         <div class="surface-head">
           <h2 class="surface-title" id="siteCountTitle">
@@ -1857,7 +1857,7 @@
               <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
             </summary>
             <p class="surface-meta" style="margin:8px 0 0;">
-              导出为闲管家「批量导入编辑商品」专用 <code>.xlsx</code>，严格只修改「价格(元)」与「库存(件)」两列，其余 14 列（表头、商品ID、管家SKU ID、商品描述、注意事项等）原封不动。基准站优先级：<strong>Statero → Bitrefill → Kryptomate → Tokenstore</strong>；4 站均无此规格或无货时自动将库存置为 <strong>0</strong>（价格保留原值）；利润系数自动沿用你在网页上为各国设置的系数。<strong>提示：</strong>闲鱼改规格导致管家 SKU ID 变更时，直接上传闲管家导出的 26 列商品列表 <code>.csv</code> 即可自动按面值替换为最新 ID 并清理失效规格。
+              导出为闲管家「批量导入编辑商品」专用 <code>.xlsx</code>，严格只修改「价格(元)」与「库存(件)」两列，其余 14 列（表头、商品ID、管家SKU ID、商品描述、注意事项等）原封不动。基准站优先级：<strong>Statero → Bitrefill → Kryptomate</strong>；3 站均无此规格或无货时自动将库存置为 <strong>0</strong>（价格保留原值）；利润系数自动沿用你在网页上为各国设置的系数。<strong>提示：</strong>闲鱼改规格导致管家 SKU ID 变更时，直接上传闲管家导出的 26 列商品列表 <code>.csv</code> 即可自动按面值替换为最新 ID 并清理失效规格。
             </p>
             <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
               <button type="button" class="btn btn-primary" onclick="exportMergedXlsx()">
@@ -1937,9 +1937,9 @@
     ];
 
     const PIPELINE_GROUPS = [
-      { id: "api", title: "直连 API 通道", siteIds: ["tamana", "cryptorefills", "coinsbee", "coingate", "instantgaming", "jbhifi"] },
-      { id: "ssr", title: "网页 SSR 抓取通道", siteIds: ["tokenstore", "bytetopup", "bitgift", "recharge", "driffle", "turgame", "oyunfor"] },
-      { id: "browser", title: "浏览器快照通道", siteIds: ["bitrefill", "kryptomate", "prezzee_au"] },
+      { id: "api", title: "直连 API 通道", siteIds: ["tamana", "cryptorefills", "coinsbee", "coingate"] },
+      { id: "ssr", title: "网页 SSR 抓取通道", siteIds: ["bytetopup", "bitgift", "turgame", "oyunfor"] },
+      { id: "browser", title: "浏览器快照通道", siteIds: ["bitrefill", "kryptomate"] },
     ];
 
     /* =====================================================================
@@ -2019,22 +2019,7 @@
       }
     }
 
-    function isExcludedSiteBrand(siteId, brand) {
-      return siteId === "instantgaming" && (brand || "apple") === "apple";
-    }
-
-    // Driffle 结账实际支付校准（按波兰 20 PLN 实测：$5.042 → 小计 $5.70 → 服务费 $0.79 → 实付 $6.50）
-    const DRIFFLE_SUBTOTAL_FACTOR = 1.1305;
-    const DRIFFLE_SERVICE_FEE_RATE = 0.0665;
-    const DRIFFLE_FIXED_FEE_USD = 0.42;
-
-    function normalizeOfferPrice(o) {
-      if (o.siteId === "driffle" && !o.priceAdjusted && o.type === "fixed" && Number(o.payUsd) > 0) {
-        const adjustedUsd = Number(o.payUsd) * DRIFFLE_SUBTOTAL_FACTOR * (1 + DRIFFLE_SERVICE_FEE_RATE) + DRIFFLE_FIXED_FEE_USD;
-        return { ...o, payUsd: Number(adjustedUsd.toFixed(4)), priceAdjusted: true };
-      }
-      return o;
-    }
+    const ACTIVE_SITE_IDS = new Set(PIPELINE_GROUPS.flatMap((g) => g.siteIds));
 
     function getAllOffers() {
       const base = appData?.offers || [];
@@ -2042,9 +2027,7 @@
       const merged = !extra.length
         ? base
         : [...base.filter((o) => !new Set(extra.map((e) => e.siteId)).has(o.siteId)), ...extra];
-      return merged
-        .filter((o) => !isExcludedSiteBrand(o.siteId, o.brand))
-        .map(normalizeOfferPrice);
+      return merged.filter((o) => ACTIVE_SITE_IDS.has(o.siteId));
     }
 
     function getBrandOffers(brand = selectedBrand) {
@@ -2862,7 +2845,6 @@
             : `<span class="rank-pill num">#${idx + 1}</span>`;
           const isFiat = o.paymentType === "fiat";
           const fiatTag = isFiat ? `<span class="status-pill st-fiat">法币支付</span>` : "";
-          const feeTag = o.siteId === "driffle" ? `<span class="status-pill st-warn">含估算结账费</span>` : "";
           const staleLabel = getStaleSnapshotLabel(o.siteId, o.updatedAt);
           const staleTag = staleLabel ? `<span class="status-pill st-warn">旧快照 ${staleLabel}</span>` : "";
           const saveTip =
@@ -2891,7 +2873,6 @@
                   <span class="site-title">${escapeHtml(o.siteName)}</span>
                   ${typeTag}
                   ${fiatTag}
-                  ${feeTag}
                   ${staleTag}
                   ${stockTag}
                   ${setBaseBtn}
@@ -3710,12 +3691,11 @@
     /* =====================================================================
        一键导出合并闲鱼表格（.xlsx）— 严格仅修改「售价」与「库存」两列
        ===================================================================== */
-    const EXPORT_SITE_PRIORITY = ["tamana", "bitrefill", "kryptomate", "tokenstore"];
+    const EXPORT_SITE_PRIORITY = ["tamana", "bitrefill", "kryptomate"];
     const EXPORT_SITE_LABELS = {
       tamana: "Statero",
       bitrefill: "Bitrefill",
       kryptomate: "Kryptomate",
-      tokenstore: "Tokenstore",
     };
     const EXPORT_TEMPLATE_STORAGE_KEY = "monitor_export_template_v2";
     let defaultExportTemplate = null;
@@ -3989,7 +3969,7 @@
       }
 
       const cnyRate = appData?.rateInfo?.rates?.CNY || 7;
-      const siteHits = { tamana: 0, bitrefill: 0, kryptomate: 0, tokenstore: 0 };
+      const siteHits = { tamana: 0, bitrefill: 0, kryptomate: 0 };
       let updatedCount = 0;
       let priceChangedCount = 0;
       let restockedCount = 0;
@@ -4361,7 +4341,7 @@
 
       const summaryHtml =
         `<div>已导出 <strong>${escapeHtml(filename)}</strong>（共 <strong>${stats.total}</strong> 条 SKU）</div>` +
-        `<div class="num" style="margin-top:4px;">已同步售价 <strong>${stats.updatedCount}</strong> 条（${hitParts || "无命中"}） · 4站均无货库存置0 <strong>${stats.zeroedCount}</strong> 条 · 保留占位SKU <strong>${stats.placeholderCount}</strong> 条</div>`;
+        `<div class="num" style="margin-top:4px;">已同步售价 <strong>${stats.updatedCount}</strong> 条（${hitParts || "无命中"}） · 3站均无货库存置0 <strong>${stats.zeroedCount}</strong> 条 · 保留占位SKU <strong>${stats.placeholderCount}</strong> 条</div>`;
 
       showExportToast(summaryHtml);
 

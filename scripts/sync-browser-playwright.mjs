@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR, detectBrandSeries, isExcludedCountry, normalizeCountry, roundNum } from "./utils.mjs";
-import { fetchExchangeRates } from "./rates.mjs";
 import { runCollect } from "./collect.mjs";
 
 const CACHE_FILE = path.join(DATA_DIR, "browser-cache.json");
@@ -170,69 +169,6 @@ function parseBitrefillOffers(products, now) {
   return offers;
 }
 
-function parsePrezzeeAuOffers(products, rates, now) {
-  const bestMap = new Map();
-  const audRateDefault = Number(rates?.AUD) || 1.52;
-
-  for (const prod of products || []) {
-    if (!prod) continue;
-    const title = String(prod.displayName || prod.name || "").trim();
-    const brand = detectBrandSeries(title);
-    if (!brand || isExcludedCountry("AU", brand)) continue;
-
-    const prodInStock =
-      prod.stockAvailable !== false &&
-      String(prod.status || "available").toLowerCase() === "available";
-    const url = prod.url || `https://prezzee.com.au/en-au/au/store/${prod.slug || ""}`;
-
-    for (const d of prod.denominations || []) {
-      const fv = Number(d?.amount);
-      const fvCur = String(d?.currency || "AUD").toUpperCase();
-      const priceVal = Number(d?.price ?? d?.amount);
-      const priceCur = String(d?.priceCurrency || fvCur).toUpperCase();
-      if (!(fv > 0) || !(priceVal > 0)) continue;
-
-      const fvRate = fvCur === "USD" ? 1 : Number(rates?.[fvCur]) || (fvCur === "AUD" ? audRateDefault : 0);
-      const payRate = priceCur === "USD" ? 1 : Number(rates?.[priceCur]) || (priceCur === "AUD" ? audRateDefault : 0);
-      if (!(fvRate > 0) || !(payRate > 0)) continue;
-
-      const payUsd = priceVal / payRate;
-      const officialUsd = fv / fvRate;
-      const ratio = payUsd / officialUsd;
-      if (ratio < 0.5 || ratio > 1.85) continue;
-
-      const inStock = prodInStock && !/out_?of_?stock|unavailable/i.test(String(d?.stockLevelStatus || ""));
-      const dedupKey = `${brand}|AU|${fvCur}|${fv}`;
-      const existing = bestMap.get(dedupKey);
-      if (existing) {
-        if (existing.inStock && !inStock) continue;
-        if (existing.inStock === inStock && payUsd >= existing.payUsd) continue;
-      }
-
-      bestMap.set(dedupKey, {
-        siteId: "prezzee_au",
-        siteName: "Prezzee AU",
-        paymentType: "fiat",
-        brand,
-        country: "AU",
-        currency: fvCur,
-        type: "fixed",
-        faceValue: roundNum(fv, 2),
-        minFaceValue: null,
-        maxFaceValue: null,
-        step: 1,
-        payUsd: roundNum(payUsd, 4),
-        unitPayUsd: null,
-        inStock,
-        url,
-        updatedAt: now,
-      });
-    }
-  }
-
-  return [...bestMap.values()];
-}
-
 async function isHumanChallenge(page) {
   const title = await page.title().catch(() => "");
   const body = await page.evaluate(() => (document.body?.innerText || "").slice(0, 1200)).catch(() => "");
@@ -272,24 +208,11 @@ async function browserFetchJson(page, url) {
   }, url);
 }
 
-async function browserFetchText(page, url) {
-  return page.evaluate(async (u) => {
-    try {
-      const r = await fetch(u, { credentials: "include" });
-      if (!r.ok) return { ok: false, status: r.status, text: "" };
-      const text = await r.text();
-      return { ok: true, status: r.status, text };
-    } catch (e) {
-      return { ok: false, status: 0, text: "", error: String(e?.message || e) };
-    }
-  }, url);
-}
-
 async function main() {
   const { chromium } = await loadPlaywright();
   await fs.mkdir(PROFILE_DIR, { recursive: true });
 
-  console.log(`正在启动 Docker Playwright Chromium（代理: ${PROXY_URL || "直连"}）采集 Kryptomate、Bitrefill 与 Prezzee AU...`);
+  console.log(`正在启动 Docker Playwright Chromium（代理: ${PROXY_URL || "直连"}）采集 Kryptomate 与 Bitrefill...`);
 
   const launchOpts = {
     headless: false,
@@ -309,7 +232,6 @@ async function main() {
   const context = await chromium.launchPersistentContext(PROFILE_DIR, launchOpts);
   const kmCards = [];
   const brProducts = [];
-  const prezzeeAuProducts = [];
   const blockedSites = [];
   const errors = [];
 
@@ -393,59 +315,6 @@ async function main() {
     } finally {
       await brPage.close().catch(() => {});
     }
-
-    // 3. Prezzee AU
-    const pzPage = await context.newPage();
-    try {
-      await pzPage.goto("https://prezzee.com.au/en-au/au/store", { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
-      await pzPage.waitForTimeout(2500);
-      if (await waitForChallengeIfConfigured(pzPage, "Prezzee AU")) {
-        const smRes = await browserFetchText(pzPage, "https://prezzee.com.au/sitemap_store.xml");
-        if (smRes.ok) {
-          const targetUrls = [];
-          for (const m of smRes.text.matchAll(/<loc>([^<]+)<\/loc>/gi)) {
-            const u = m[1];
-            if (!/\/store\//.test(u)) continue;
-            if (!/(apple|itunes|app-store|playstation|psn|xbox|steam|nintendo|eshop|roblox|blizzard|battle-net|(?:^|[\/-])uber(?:[\/-]|$))/i.test(u)) continue;
-            if (/(uber[- ]?one|premium|gametime|world[- ]?of[- ]?warcraft|game[- ]?pass|live[- ]?gold|ps[- ]?plus|playstation[- ]?plus|switch[- ]?online|online|membership|family|individual|expansion|ultimate|essential)/i.test(u)) continue;
-            targetUrls.push(u);
-          }
-          for (const pUrl of [...new Set(targetUrls)]) {
-            await pzPage.goto(pUrl, { waitUntil: "domcontentloaded", timeout: 25000 }).catch(() => {});
-            await pzPage.waitForTimeout(2000);
-            if (!(await waitForChallengeIfConfigured(pzPage, "Prezzee AU"))) {
-              blockedSites.push("Prezzee AU");
-              break;
-            }
-            const prod = await pzPage.evaluate((curUrl) => {
-              const qs = window.__HYDRATION_STATE__?.queryClient?.queries || [];
-              const p = qs.find((q) => q?.state?.data?.product)?.state?.data?.product;
-              if (!p) return null;
-              return {
-                url: curUrl,
-                slug: p.slug || "",
-                name: p.name || "",
-                displayName: p.displayName || "",
-                status: p.status || "available",
-                stockAvailable: p.stockAvailable !== false,
-                denominations: Array.isArray(p.denominations) ? p.denominations : [],
-              };
-            }, pUrl).catch(() => null);
-            if (prod && prod.denominations.length) {
-              prezzeeAuProducts.push(prod);
-            }
-          }
-        } else {
-          errors.push(`PrezzeeAU sitemap status ${smRes.status}`);
-        }
-      } else {
-        blockedSites.push("Prezzee AU");
-      }
-    } catch (e) {
-      errors.push(`PrezzeeAU: ${e.message}`);
-    } finally {
-      await pzPage.close().catch(() => {});
-    }
   } finally {
     await context.close().catch(() => {});
   }
@@ -455,10 +324,8 @@ async function main() {
   }
 
   const now = new Date().toISOString();
-  const rateInfo = await fetchExchangeRates().catch(() => ({ rates: { EUR: 0.9143, GBP: 0.7634, SGD: 1.2907, AUD: 1.52 } }));
   const kmOffers = parseKryptomateOffers(kmCards, now);
   const brOffers = parseBitrefillOffers(brProducts, now);
-  const pzAuOffers = parsePrezzeeAuOffers(prezzeeAuProducts, rateInfo.rates || {}, now);
 
   await fs.mkdir(DATA_DIR, { recursive: true });
   let prevCache = { sites: {} };
@@ -468,23 +335,23 @@ async function main() {
     // ignore first run
   }
 
-  if (kmOffers.length || brOffers.length || pzAuOffers.length) {
+  if (kmOffers.length || brOffers.length) {
     const prevSites = { ...(prevCache.sites || {}) };
     delete prevSites.loaded;
+    delete prevSites.prezzee_au;
     const nextCache = {
       updatedAt: now,
       sites: {
         ...prevSites,
         ...(kmOffers.length ? { kryptomate: { updatedAt: now, offers: kmOffers } } : {}),
         ...(brOffers.length ? { bitrefill: { updatedAt: now, offers: brOffers } } : {}),
-        ...(pzAuOffers.length ? { prezzee_au: { updatedAt: now, offers: pzAuOffers } } : {}),
       },
     };
     await fs.writeFile(CACHE_FILE, JSON.stringify(nextCache), "utf8");
   }
 
   console.log(
-    `Docker 浏览器采集完成: Kryptomate ${kmCards.length} 国 / ${kmOffers.length} 条 | Bitrefill ${brProducts.length} 国 / ${brOffers.length} 条 | Prezzee AU ${pzAuOffers.length} 条`
+    `Docker 浏览器采集完成: Kryptomate ${kmCards.length} 国 / ${kmOffers.length} 条 | Bitrefill ${brProducts.length} 国 / ${brOffers.length} 条`
   );
 
   if (!process.argv.includes("--only-cache")) {

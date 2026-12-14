@@ -98,7 +98,7 @@ run_once() {
           break
         fi
         git add docs/data/browser-cache.json
-        git commit -m "chore: NAS 定时同步 8 系列 Bitrefill / Kryptomate / Prezzee AU 浏览器快照" >/dev/null 2>&1
+        git commit -m "chore: NAS 定时同步 8 系列 Bitrefill / Kryptomate 浏览器快照" >/dev/null 2>&1
         if git push origin "$BRANCH" 2>/tmp/git-push.err; then
           PUSH_OK=1
           break
@@ -119,7 +119,7 @@ run_once() {
     echo "[$(date '+%F %T')] 未配置 GITHUB_TOKEN，跳过推送（仅更新 NAS 内网看板）"
   fi
 
-  # 全站 16 平台聚合（更新 NAS 内网 :3456 最新数据；不提交 latest.json 避免与 GitHub Actions 冲突）
+  # 全站 10 平台聚合（更新 NAS 内网 :3456 最新数据；不提交 latest.json 避免与 GitHub Actions 冲突）
   node scripts/collect.mjs || echo "[$(date '+%F %T')] 直连聚合出现告警，下轮继续"
   echo "[$(date '+%F %T')] === 本轮完成，${SYNC_INTERVAL}s 后执行下轮 ==="
 }

@@ -113,21 +113,13 @@ const SITE_ALIASES = {
   tamana: "tamana",
   cryptorefills: "cryptorefills",
   coinsbee: "coinsbee",
-  tokenstore: "tokenstore",
   coingate: "coingate",
   bytetopup: "bytetopup",
   bitrefill: "bitrefill",
   kryptomate: "kryptomate",
   bitgift: "bitgift",
-  recharge: "recharge",
-  instantgaming: "instantgaming",
-  ig: "instantgaming",
-  driffle: "driffle",
   turgame: "turgame",
   oyunfor: "oyunfor",
-  jbhifi: "jbhifi",
-  prezzee: "prezzee_au",
-  prezzee_au: "prezzee_au",
 };
 
 export function resolveBrand(token) {

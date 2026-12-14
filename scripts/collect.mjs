@@ -7,35 +7,24 @@ import { checkAndNotifyRestock } from "./alerts.mjs";
 import { collectTamana } from "./providers/tamana.mjs";
 import { collectCryptoRefills } from "./providers/cryptorefills.mjs";
 import { collectCoinsbee } from "./providers/coinsbee.mjs";
-import { collectTokenstore } from "./providers/tokenstore.mjs";
 import { collectCoinGate } from "./providers/coingate.mjs";
 import { collectByteTopup } from "./providers/bytetopup.mjs";
 import { collectBitrefillApi } from "./providers/bitrefill.mjs";
 import { collectBitGift } from "./providers/bitgift.mjs";
-import { collectRecharge } from "./providers/recharge.mjs";
-import { collectInstantGaming } from "./providers/instantgaming.mjs";
-import { collectDriffle } from "./providers/driffle.mjs";
 import { collectTurgame } from "./providers/turgame.mjs";
 import { collectOyunfor } from "./providers/oyunfor.mjs";
-import { collectJbHiFi } from "./providers/jbhifi.mjs";
 
 const ALL_SITES = [
   { id: "tamana", name: "Statero", mode: "api", paymentType: "crypto" },
   { id: "cryptorefills", name: "CryptoRefills", mode: "api", paymentType: "crypto" },
   { id: "coinsbee", name: "Coinsbee", mode: "api", paymentType: "crypto" },
-  { id: "tokenstore", name: "Tokenstore", mode: "ssr", paymentType: "crypto" },
   { id: "coingate", name: "CoinGate", mode: "api", paymentType: "crypto" },
   { id: "bytetopup", name: "ByteTopup", mode: "ssr", paymentType: "crypto" },
   { id: "bitrefill", name: "Bitrefill", mode: "api+browser", paymentType: "crypto" },
   { id: "kryptomate", name: "Kryptomate", mode: "browser", paymentType: "crypto" },
   { id: "bitgift", name: "BitGift", mode: "ssr", paymentType: "crypto" },
-  { id: "recharge", name: "Recharge", mode: "ssr", paymentType: "fiat" },
-  { id: "instantgaming", name: "Instant Gaming", mode: "api", paymentType: "fiat" },
-  { id: "driffle", name: "Driffle", mode: "ssr", paymentType: "fiat" },
   { id: "turgame", name: "Turgame", mode: "ssr", paymentType: "fiat" },
   { id: "oyunfor", name: "Oyunfor", mode: "ssr", paymentType: "fiat" },
-  { id: "jbhifi", name: "JB Hi-Fi", mode: "api", paymentType: "fiat" },
-  { id: "prezzee_au", name: "Prezzee AU", mode: "browser", paymentType: "fiat" },
 ];
 
 const SITE_META_MAP = new Map(ALL_SITES.map((s) => [s.id, s]));
@@ -96,17 +85,12 @@ export async function runCollect() {
     { id: "tamana", fn: () => collectTamana() },
     { id: "cryptorefills", fn: () => collectCryptoRefills(rates) },
     { id: "coinsbee", fn: () => collectCoinsbee() },
-    { id: "tokenstore", fn: () => collectTokenstore(rates) },
     { id: "coingate", fn: () => collectCoinGate(rates) },
     { id: "bytetopup", fn: () => collectByteTopup(rates) },
     { id: "bitrefill", fn: () => collectBitrefillApi(rates) },
     { id: "bitgift", fn: () => collectBitGift(rates) },
-    { id: "recharge", fn: () => collectRecharge(rates) },
-    { id: "instantgaming", fn: () => collectInstantGaming(rates) },
-    { id: "driffle", fn: () => collectDriffle(rates) },
     { id: "turgame", fn: () => collectTurgame(rates) },
     { id: "oyunfor", fn: () => collectOyunfor(rates) },
-    { id: "jbhifi", fn: () => collectJbHiFi(rates) },
   ];
 
   const siteStats = {};
@@ -180,10 +164,9 @@ export async function runCollect() {
     };
   }
 
-  // 合并纯浏览器快照站点（Kryptomate / Prezzee AU）
+  // 合并纯浏览器快照站点（Kryptomate）
   for (const bSite of [
     { id: "kryptomate", name: "Kryptomate", paymentType: "crypto" },
-    { id: "prezzee_au", name: "Prezzee AU", paymentType: "fiat" },
   ]) {
     const cacheObj = browserCache?.sites?.[bSite.id];
     const bOffers = (cacheObj?.offers?.length

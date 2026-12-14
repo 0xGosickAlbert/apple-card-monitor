@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { DATA_DIR, detectBrandSeries, isExcludedCountry, normalizeCountry, roundNum } from "./utils.mjs";
-import { fetchExchangeRates } from "./rates.mjs";
 import { runCollect } from "./collect.mjs";
 
 const CACHE_FILE = path.join(DATA_DIR, "browser-cache.json");
@@ -174,71 +173,8 @@ function parseBitrefillOffers(products, now) {
   return offers;
 }
 
-function parsePrezzeeAuOffers(products, rates, now) {
-  const bestMap = new Map();
-  const audRateDefault = Number(rates?.AUD) || 1.52;
-
-  for (const prod of products || []) {
-    if (!prod) continue;
-    const title = String(prod.displayName || prod.name || "").trim();
-    const brand = detectBrandSeries(title);
-    if (!brand || isExcludedCountry("AU", brand)) continue;
-
-    const prodInStock =
-      prod.stockAvailable !== false &&
-      String(prod.status || "available").toLowerCase() === "available";
-    const url = prod.url || `https://prezzee.com.au/en-au/au/store/${prod.slug || ""}`;
-
-    for (const d of prod.denominations || []) {
-      const fv = Number(d?.amount);
-      const fvCur = String(d?.currency || "AUD").toUpperCase();
-      const priceVal = Number(d?.price ?? d?.amount);
-      const priceCur = String(d?.priceCurrency || fvCur).toUpperCase();
-      if (!(fv > 0) || !(priceVal > 0)) continue;
-
-      const fvRate = fvCur === "USD" ? 1 : Number(rates?.[fvCur]) || (fvCur === "AUD" ? audRateDefault : 0);
-      const payRate = priceCur === "USD" ? 1 : Number(rates?.[priceCur]) || (priceCur === "AUD" ? audRateDefault : 0);
-      if (!(fvRate > 0) || !(payRate > 0)) continue;
-
-      const payUsd = priceVal / payRate;
-      const officialUsd = fv / fvRate;
-      const ratio = payUsd / officialUsd;
-      if (ratio < 0.5 || ratio > 1.85) continue;
-
-      const inStock = prodInStock && !/out_?of_?stock|unavailable/i.test(String(d?.stockLevelStatus || ""));
-      const dedupKey = `${brand}|AU|${fvCur}|${fv}`;
-      const existing = bestMap.get(dedupKey);
-      if (existing) {
-        if (existing.inStock && !inStock) continue;
-        if (existing.inStock === inStock && payUsd >= existing.payUsd) continue;
-      }
-
-      bestMap.set(dedupKey, {
-        siteId: "prezzee_au",
-        siteName: "Prezzee AU",
-        paymentType: "fiat",
-        brand,
-        country: "AU",
-        currency: fvCur,
-        type: "fixed",
-        faceValue: roundNum(fv, 2),
-        minFaceValue: null,
-        maxFaceValue: null,
-        step: 1,
-        payUsd: roundNum(payUsd, 4),
-        unitPayUsd: null,
-        inStock,
-        url,
-        updatedAt: now,
-      });
-    }
-  }
-
-  return [...bestMap.values()];
-}
-
 async function main() {
-  console.log("正在启动 ego-browser 采集 Kryptomate、Bitrefill 与 Prezzee AU 全球礼品卡...");
+  console.log("正在启动 ego-browser 采集 Kryptomate 与 Bitrefill 全球礼品卡...");
   await fs.rm(TMP_RESULT_FILE, { force: true }).catch(() => {});
 
   const browserScript = `
@@ -246,7 +182,7 @@ const fs = await import("node:fs/promises");
 const TMP_FILE = ${JSON.stringify(TMP_RESULT_FILE)};
 const task = await taskSpace("apple-monitor-sync-" + Date.now());
 const page = task.page("p1");
-const out = { handoff: null, kmCards: [], brProducts: [], prezzeeAuProducts: [], errors: [] };
+const out = { handoff: null, kmCards: [], brProducts: [], errors: [] };
 
 async function isCfChallenge(targetPage = page) {
   const title = await targetPage.title().catch(() => "");
@@ -378,71 +314,9 @@ try {
   out.errors.push("BR: " + e.message);
 }
 
-// 3. 采集 Prezzee AU（澳区官方数字卡；动态扫描 sitemap_store.xml，遇到人机盾先保存前序快照再交回）
-try {
-  const pzPage = await task.newPage();
-  await pzPage.goto("https://prezzee.com.au/en-au/au/store", { waitUntil: "domcontentloaded", timeout: 25000 }).catch(() => {});
-  await pzPage.waitForTimeout(2000);
-  if (await isCfChallenge(pzPage)) {
-    await task.handOff();
-    out.handoff = { site: "Prezzee AU", spaceId: task.spaceId };
-    await fs.writeFile(TMP_FILE, JSON.stringify(out), "utf8");
-    console.log("HANDOFF_PREZZEE_AU");
-    process.exit(0);
-  }
-  const smRes = await pzPage.fetch("https://prezzee.com.au/sitemap_store.xml", { timeout: 15000 });
-  if (smRes.ok) {
-    const targetUrls = [];
-    for (const m of smRes.body.matchAll(/<loc>([^<]+)<\\/loc>/gi)) {
-      const u = m[1];
-      if (!/\\/store\\//.test(u)) continue;
-      if (!/(apple|itunes|app-store|playstation|psn|xbox|steam|nintendo|eshop|roblox|blizzard|battle-net|(?:^|[\/-])uber(?:[\/-]|$))/i.test(u)) continue;
-      if (/(uber[- ]?one|premium|gametime|world[- ]?of[- ]?warcraft|game[- ]?pass|live[- ]?gold|ps[- ]?plus|playstation[- ]?plus|switch[- ]?online|online|membership|family|individual|expansion|ultimate|essential)/i.test(u)) continue;
-      targetUrls.push(u);
-    }
-    let pzBlocked = false;
-    for (const pUrl of [...new Set(targetUrls)]) {
-      await pzPage.goto(pUrl, { waitUntil: "domcontentloaded", timeout: 20000 }).catch(() => {});
-      await pzPage.waitForTimeout(1800);
-      if (await isCfChallenge(pzPage)) {
-        pzBlocked = true;
-        break;
-      }
-      const prod = await pzPage.evaluate((curUrl) => {
-        const qs = window.__HYDRATION_STATE__?.queryClient?.queries || [];
-        const p = qs.find((q) => q?.state?.data?.product)?.state?.data?.product;
-        if (!p) return null;
-        return {
-          url: curUrl,
-          slug: p.slug || "",
-          name: p.name || "",
-          displayName: p.displayName || "",
-          status: p.status || "available",
-          stockAvailable: p.stockAvailable !== false,
-          denominations: Array.isArray(p.denominations) ? p.denominations : [],
-        };
-      }, pUrl).catch(() => null);
-      if (prod && prod.denominations.length) {
-        out.prezzeeAuProducts.push(prod);
-      }
-    }
-    if (pzBlocked) {
-      await task.handOff();
-      out.handoff = { site: "Prezzee AU", spaceId: task.spaceId };
-      await fs.writeFile(TMP_FILE, JSON.stringify(out), "utf8");
-      console.log("HANDOFF_PREZZEE_AU");
-      process.exit(0);
-    }
-  } else {
-    out.errors.push("PrezzeeAU sitemap status " + smRes.status);
-  }
-} catch (e) {
-  out.errors.push("PrezzeeAU: " + e.message);
-}
-
 await task.finish({ keep: [] });
 await fs.writeFile(TMP_FILE, JSON.stringify(out), "utf8");
-console.log("SYNC_BROWSER_OK", { km: out.kmCards.length, br: out.brProducts.length, pzAu: out.prezzeeAuProducts.length });
+console.log("SYNC_BROWSER_OK", { km: out.kmCards.length, br: out.brProducts.length });
 `;
 
   const res = await runEgoBrowserScript(browserScript);
@@ -460,10 +334,8 @@ console.log("SYNC_BROWSER_OK", { km: out.kmCards.length, br: out.brProducts.leng
   }
 
   const now = new Date().toISOString();
-  const rateInfo = await fetchExchangeRates().catch(() => ({ rates: { EUR: 0.9143, GBP: 0.7634, SGD: 1.2907, AUD: 1.52 } }));
   const kmOffers = parseKryptomateOffers(payload.kmCards, now);
   const brOffers = parseBitrefillOffers(payload.brProducts, now);
-  const pzAuOffers = parsePrezzeeAuOffers(payload.prezzeeAuProducts, rateInfo.rates || {}, now);
 
   await fs.mkdir(DATA_DIR, { recursive: true });
   let prevCache = { sites: {} };
@@ -473,21 +345,21 @@ console.log("SYNC_BROWSER_OK", { km: out.kmCards.length, br: out.brProducts.leng
     // 忽略首次不存在
   }
 
-  if (kmOffers.length || brOffers.length || pzAuOffers.length) {
+  if (kmOffers.length || brOffers.length) {
     const prevSites = { ...(prevCache.sites || {}) };
     delete prevSites.loaded;
+    delete prevSites.prezzee_au;
     const nextCache = {
       updatedAt: now,
       sites: {
         ...prevSites,
         ...(kmOffers.length ? { kryptomate: { updatedAt: now, offers: kmOffers } } : {}),
         ...(brOffers.length ? { bitrefill: { updatedAt: now, offers: brOffers } } : {}),
-        ...(pzAuOffers.length ? { prezzee_au: { updatedAt: now, offers: pzAuOffers } } : {}),
       },
     };
     await fs.writeFile(CACHE_FILE, JSON.stringify(nextCache), "utf8");
     console.log(
-      `浏览器采集完成: Kryptomate ${payload.kmCards?.length || 0} 国 / ${kmOffers.length} 条 | Bitrefill ${payload.brProducts?.length || 0} 国 / ${brOffers.length} 条 | Prezzee AU ${pzAuOffers.length} 条`
+      `浏览器采集完成: Kryptomate ${payload.kmCards?.length || 0} 国 / ${kmOffers.length} 条 | Bitrefill ${payload.brProducts?.length || 0} 国 / ${brOffers.length} 条`
     );
   }
 
