@@ -407,7 +407,7 @@ export const BRAND_SERIES = [
 
 export const EXCLUDED_COUNTRIES = new Set(["KR", "MY", "HK", "DM"]);
 export const EXCLUDED_COUNTRIES_BY_BRAND = {
-  apple: new Set(["KR", "MY", "HK", "DM", "NA", "ZA"]),
+  apple: new Set(["KR", "MY", "HK", "DM", "NA", "ZA", "EU"]),
   playstation: new Set(["TW"]),
   xbox: new Set(["DM", "MH", "TL", "ZW", "WW"]),
   steam: new Set(["DM"]),

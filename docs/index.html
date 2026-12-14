@@ -2027,7 +2027,9 @@
       const merged = !extra.length
         ? base
         : [...base.filter((o) => !new Set(extra.map((e) => e.siteId)).has(o.siteId)), ...extra];
-      return merged.filter((o) => ACTIVE_SITE_IDS.has(o.siteId));
+      return merged.filter(
+        (o) => ACTIVE_SITE_IDS.has(o.siteId) && !((o.brand || "apple") === "apple" && o.country === "EU")
+      );
     }
 
     function getBrandOffers(brand = selectedBrand) {
