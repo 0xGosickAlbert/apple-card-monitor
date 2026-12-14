@@ -46,12 +46,21 @@ function quotaUpdate(q) {
 function balanceQuota(q, label) {
   if (!q) return `${label}: 获取失败`;
   const obs = q.observation;
+  const pq = q.productQuota;
+  const ukLine = pq
+    ? `英国区限额: ${pq.remaining}/${pq.limit} 笔${
+        pq.remaining < pq.limit && pq.nextRestoreAt
+          ? ` (${formatShortTimeCN(pq.nextRestoreAt)} +${pq.nextRestoreCount || 1}笔)`
+          : ""
+      }`
+    : null;
   return [
     `${label}: ${q.remaining}/${q.limit} 笔${quotaSource(q)}`,
     obs ? `官网记录: ${formatShortTimeCN(obs.at)} 剩余 ${obs.remaining} 笔` : null,
     obs ? `仅按订单估算剩余 ${q.orderRemaining} 笔` : null,
     q.depositCount ? `近24小时含余额充值 ${q.depositCount} 笔` : null,
     quotaUpdate(q),
+    ukLine,
   ].filter(Boolean).join("\n");
 }
 
@@ -336,7 +345,7 @@ function buildHelpText(defaultMargin, feePct) {
     "Bitrefill 采购 (仅指定群内店主 @机器人 可用):",
     "  余额 / 余额-1 / 余额-2",
     "  账号-1 充值 10 / 账号-2 充值 10（USD 余额，USDT / BSC）",
-    "  校正限额-2 剩余笔数 YYYY-MM-DD HH:mm（官网下次更新时间，北京时间）",
+    "  校正限额-1 / 校正限额-2 剩余笔数 YYYY-MM-DD HH:mm（官网下次更新时间，北京时间）",
     "  采购-1 AT 10 [数量] [入库]  (账号1，可简写「采购」)",
     "  采购 GB 5+20 [套数] [入库]  (多面值合单一键采购)",
     "  采购 GB 25  (无单档位自动拆成 20+5 合单采购)",
@@ -478,39 +487,41 @@ export class CommandEngine {
       : this.config.bitrefill?.dailyLimit || 25;
   }
 
-  _quotaKey2() {
-    const client = this._getBitrefillClient(2);
+  _quotaKey(account = 1) {
+    const acc = Number(account) === 2 ? 2 : 1;
+    const client = this._getBitrefillClient(acc);
     const identity = client?.apiId || client?.apiKey;
-    return identity ? "bf_quota_2_" + createHash("sha256").update(identity).digest("hex") : null;
+    return identity ? `bf_quota_${acc}_` + createHash("sha256").update(identity).digest("hex") : null;
   }
 
   _quotaObservation(account) {
-    if (Number(account) !== 2) return null;
-    const key = this._quotaKey2();
+    const acc = Number(account) === 2 ? 2 : 1;
+    const key = this._quotaKey(acc);
     const raw = key && this.db.getSetting(key);
     if (!raw) return null;
     try { return JSON.parse(raw); } catch { return null; }
   }
 
-  _recordQuota2(tokens) {
-    const key = this._quotaKey2();
-    if (!key) return "账号2未配置";
+  _recordQuota(account, tokens) {
+    const acc = Number(account) === 2 ? 2 : 1;
+    const key = this._quotaKey(acc);
+    if (!key) return `账号${acc}未配置`;
     if (tokens.length === 2 && tokens[1] === "清除") {
       this.db.setSetting(key, "");
-      return "已清除账号2的官网限额记录，恢复订单估算。";
+      return `已清除账号${acc}的官网限额记录，恢复订单估算。`;
     }
     const [, count, date, time] = tokens;
-    const limit = this._getAccountDailyLimit(2);
+    const limit = this._getAccountDailyLimit(acc);
     const remaining = Number(count);
     const at = Date.now();
     const updateAt = Date.parse(`${date}T${time}:00+08:00`);
     if (tokens.length !== 4 || !/^\d+$/.test(count) || remaining > limit ||
         !Number.isFinite(updateAt) || formatTimeCN(updateAt).slice(0, 16) !== `${date} ${time}` ||
         updateAt <= at || updateAt > at + 86400000) {
-      return `格式: 校正限额-2 剩余笔数 YYYY-MM-DD HH:mm\n剩余笔数须为 0 至 ${limit}，请填写未来24小时内的官网下次更新时间（北京时间）。`;
+      return `格式: 校正限额-${acc} 剩余笔数 YYYY-MM-DD HH:mm\n剩余笔数须为 0 至 ${limit}，请填写未来24小时内的官网下次更新时间（北京时间）。`;
     }
     this.db.setSetting(key, JSON.stringify({ limit, remaining, at, updateAt }));
-    return `已记录账号2官网剩余 ${remaining}/${limit} 笔，${date} ${time} 更新后请复核。校正仅影响本地估算，不能提高官网限额。\n发送「校正限额-2 清除」可撤销。`;
+    return `已记录账号${acc}官网剩余 ${remaining}/${limit} 笔，${date} ${time} 更新后请复核。校正仅影响本地估算，不能提高官网限额。\n发送「校正限额-${acc} 清除」可撤销。`;
   }
 
   _getUkDailyLimit() {
@@ -734,10 +745,12 @@ export class CommandEngine {
         amount: Number(amount),
       });
     }
-    if (cmd === "校正限额-2") {
+    const quotaFixMatch = cmd.match(/^校正限额(?:-([12]))?$/u);
+    if (quotaFixMatch) {
       const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
       if (!gate.ok) return gate.reply;
-      return this._recordQuota2(tokens);
+      const acc = quotaFixMatch[1] ? Number(quotaFixMatch[1]) : 1;
+      return this._recordQuota(acc, tokens);
     }
     const balMatch = cmd.match(/^(余额|查余额|bf余额|bitrefill余额)(?:-([12]))?$/u);
     if (balMatch) {
@@ -1847,48 +1860,61 @@ export class CommandEngine {
     }
     try {
       const dailyLimit = this._getAccountDailyLimit(accNo);
+      const ukLimit = this._getUkDailyLimit();
       const showAcc2Summary = account === null && this._hasSecondBitrefillAccount();
       const client2 = showAcc2Summary ? this._getBitrefillClient(2) : null;
 
       const [bal, quota, bal2, quota2] = await Promise.all([
         client.getBalance({ preferredCurrency: "USD" }),
         typeof client.getDailyPurchaseQuota === "function"
-          ? client.getDailyPurchaseQuota({ dailyLimit, quotaObservation: this._quotaObservation(accNo) }).catch(() => null)
+          ? client
+              .getDailyPurchaseQuota({
+                dailyLimit,
+                productId: "apple-united-kingdom",
+                productDailyLimit: ukLimit,
+                quotaObservation: this._quotaObservation(accNo),
+              })
+              .catch(() => null)
           : Promise.resolve(null),
         client2 ? client2.getBalance({ preferredCurrency: "USD" }).catch(() => null) : Promise.resolve(null),
         client2 && typeof client2.getDailyPurchaseQuota === "function"
           ? client2
-              .getDailyPurchaseQuota({ dailyLimit: this._getAccountDailyLimit(2), quotaObservation: this._quotaObservation(2) })
+              .getDailyPurchaseQuota({
+                dailyLimit: this._getAccountDailyLimit(2),
+                productId: "apple-united-kingdom",
+                productDailyLimit: ukLimit,
+                quotaObservation: this._quotaObservation(2),
+              })
               .catch(() => null)
           : Promise.resolve(null),
       ]);
 
-      const { estCny } = this._estimateUsdAndCny({
-        payPrice: bal.balance,
-        payCurrency: bal.currency,
-      });
-      const otherText =
-        Array.isArray(bal.otherBalances) && bal.otherBalances.length
-          ? bal.otherBalances.map((b) => formatPayAmount(b.balance, b.currency)).join(" / ")
-          : "";
-      const primaryHint =
-        bal.primaryCurrency &&
-        bal.primaryCurrency !== "USD" &&
-        Number(bal.primaryBalance || 0) === 0
-          ? `提示: Bitrefill 账号当前主币种为 ${bal.primaryCurrency}，如扣款报余额不足请在官网 Account→Balance 切为 USD`
-          : null;
-
-      let acc2Lines = [];
-      if (showAcc2Summary) {
-        const cny2 = bal2
-          ? this._estimateUsdAndCny({ payPrice: bal2.balance, payCurrency: bal2.currency }).estCny
-          : null;
-        acc2Lines = [
-          SEP,
-          `账号2余额: ${bal2 ? `${formatPayAmount(bal2.balance, bal2.currency)}${cny2 !== null ? ` (约 ¥${money(cny2)})` : ""}` : "(获取失败)"}`,
-          balanceQuota(quota2, "账号2今日限额"),
+      const buildAccountBlock = (no, balObj, quotaObj) => {
+        if (!balObj) {
+          return [`【账号${no}】`, "当前余额: (获取失败)", balanceQuota(quotaObj, "今日剩余限额")];
+        }
+        const { estCny } = this._estimateUsdAndCny({
+          payPrice: balObj.balance,
+          payCurrency: balObj.currency,
+        });
+        const otherText =
+          Array.isArray(balObj.otherBalances) && balObj.otherBalances.length
+            ? balObj.otherBalances.map((b) => formatPayAmount(b.balance, b.currency)).join(" / ")
+            : "";
+        const primaryHint =
+          balObj.primaryCurrency &&
+          balObj.primaryCurrency !== "USD" &&
+          Number(balObj.primaryBalance || 0) === 0
+            ? `提示: Bitrefill 账号${no}当前主币种为 ${balObj.primaryCurrency}，如扣款报余额不足请在官网 Account→Balance 切为 USD`
+            : null;
+        return [
+          `【账号${no}】`,
+          `当前余额: ${formatPayAmount(balObj.balance, balObj.currency)}${estCny !== null ? ` (约 ¥${money(estCny)})` : ""}`,
+          balanceQuota(quotaObj, "今日剩余限额"),
+          otherText ? `其他子账户: ${otherText}` : null,
+          primaryHint,
         ].filter(Boolean);
-      }
+      };
 
       const title =
         account === 2
@@ -1896,18 +1922,16 @@ export class CommandEngine {
           : account === 1
             ? "----Bitrefill 账户余额 (账号1)------"
             : "----Bitrefill 账户余额------";
+      const proxyLine = showAcc2Summary
+        ? `独立代理: ${client.proxy && client2?.proxy ? "已启用" : client.proxy || client2?.proxy ? "部分启用" : "直连"}`
+        : `独立代理: ${client.proxy ? "已启用" : "直连"}`;
+
       const lines = [
         title,
-        `#${formatPayAmount(bal.balance, bal.currency)}${estCny !== null ? ` (约 ¥${money(estCny)})` : ""}`,
+        ...buildAccountBlock(accNo, bal, quota),
+        ...(showAcc2Summary ? [SEP, ...buildAccountBlock(2, bal2, quota2)] : []),
         SEP,
-        balanceQuota(quota, "今日剩余限额"),
-        otherText ? `其他子账户: ${otherText}` : null,
-        `接口模式: ${client.getAuthMode() === "business_basic" ? "Business API" : "Personal API"}`,
-        `单笔限额: 最多 ${this.config.bitrefill?.maxQty || 5} 张 / $${this.config.bitrefill?.maxAmountUsd || 200}`,
-        `独立代理: ${client.proxy ? "已启用" : "直连"}`,
-        primaryHint,
-        ...acc2Lines,
-        SEP,
+        proxyLine,
         `操作人: ${actor}`,
       ].filter(Boolean);
       return lines.join("\n");
