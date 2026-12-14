@@ -1857,7 +1857,7 @@
               <svg class="svg-ico svg-ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
             </summary>
             <p class="surface-meta" style="margin:8px 0 0;">
-              导出为闲管家「批量导入编辑商品」专用 <code>.xlsx</code>，严格只修改「价格(元)」与「库存(件)」两列，其余 14 列（表头、商品ID、管家SKU ID、商品描述、注意事项等）原封不动。基准站优先级：<strong>Statero → Bitrefill → Kryptomate → Tokenstore</strong>；4 站均无此规格或无货时自动将库存置为 <strong>0</strong>（价格保留原值）；利润系数自动沿用你在网页上为各国设置的系数。
+              导出为闲管家「批量导入编辑商品」专用 <code>.xlsx</code>，严格只修改「价格(元)」与「库存(件)」两列，其余 14 列（表头、商品ID、管家SKU ID、商品描述、注意事项等）原封不动。基准站优先级：<strong>Statero → Bitrefill → Kryptomate → Tokenstore</strong>；4 站均无此规格或无货时自动将库存置为 <strong>0</strong>（价格保留原值）；利润系数自动沿用你在网页上为各国设置的系数。<strong>提示：</strong>闲鱼改规格导致管家 SKU ID 变更时，直接上传闲管家导出的 26 列商品列表 <code>.csv</code> 即可自动按面值替换为最新 ID 并清理失效规格。
             </p>
             <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
               <button type="button" class="btn btn-primary" onclick="exportMergedXlsx()">
@@ -3748,7 +3748,7 @@
       ["美元", "USD"], ["美金", "USD"], ["日元", "JPY"], ["里拉", "TRY"],
       ["澳元", "AUD"], ["加元", "CAD"], ["港币", "HKD"], ["港元", "HKD"],
       ["台币", "TWD"], ["新台币", "TWD"], ["卢比", "INR"], ["新元", "SGD"],
-      ["韩元", "KRW"], ["瑞郎", "CHF"], ["克朗", "SEK"], ["兰特", "ZAR"],
+      ["韩元", "KRW"], ["瑞郎", "CHF"], ["法郎", "CHF"], ["克朗", "SEK"], ["兰特", "ZAR"],
       ["里亚尔", "SAR"], ["马币", "MYR"], ["泰铢", "THB"], ["林吉特", "MYR"],
     ];
 
@@ -4597,6 +4597,198 @@
       };
     }
 
+    function isXgjProductListHeaders(headers = []) {
+      return (
+        headers.includes("闲鱼商品ID") &&
+        headers.includes("管家商品ID") &&
+        (headers.includes("管家SKUID") || headers.includes("管家SKU ID")) &&
+        (headers.includes("闲鱼SKUID") || headers.includes("闲鱼SKU ID")) &&
+        headers.includes("规格属性") &&
+        headers.includes("闲鱼店铺") &&
+        !headers.includes("价格(元)")
+      );
+    }
+
+    function normalizeSkuMatchKey(specText) {
+      const s = String(specText || "").trim();
+      const colonIdx = s.search(/[:：]/);
+      const val = colonIdx >= 0 ? s.slice(colonIdx + 1).trim() : s;
+      const cleaned = val.replace(/[（(][^）)]*[）)]/g, "").trim();
+      if (/代购|拍错|不可定制|定制面值|手慢无|不是尼日利亚/i.test(cleaned)) {
+        return `raw:${s}`;
+      }
+      const m = cleaned.match(/(\d+(?:\.\d+)?)\s*(万|[wW])?/);
+      if (!m) return `raw:${s}`;
+      let fv = Number(m[1]);
+      if (m[2]) fv *= 10000;
+      return `fv:${fv}`;
+    }
+
+    function mergeXgjProductListIntoTemplate(baseTemplate, listHeaders, listRows, sourceFiles) {
+      const baseHeaders = baseTemplate.headers.slice();
+      const baseCols = resolveExportColumns(baseHeaders);
+      const noteCol = baseCols.noteCol >= 0 ? baseCols.noteCol : 15;
+      const fixedNotes = baseTemplate.rows.slice(0, 6).map((r) => String(r[noteCol] || ""));
+
+      const idxOf = (names) => {
+        for (const n of names) {
+          const i = listHeaders.indexOf(n);
+          if (i >= 0) return i;
+        }
+        return -1;
+      };
+      const cShop = idxOf(["闲鱼店铺"]);
+      const cXyItem = idxOf(["闲鱼商品ID"]);
+      const cXgjItem = idxOf(["管家商品ID"]);
+      const cSpuCode = idxOf(["SPU商家编码"]);
+      const cCat = idxOf(["分类"]);
+      const cStatus = idxOf(["商品状态"]);
+      const cTitle = idxOf(["商品标题"]);
+      const cSpec = idxOf(["规格属性"]);
+      const cSkuCode = idxOf(["SKU商家编码"]);
+      const cXgjSku = idxOf(["管家SKUID", "管家SKU ID"]);
+      const cXySku = idxOf(["闲鱼SKUID", "闲鱼SKU ID"]);
+      const cPrice = idxOf(["售价", "价格(元)"]);
+      const cStock = idxOf(["库存", "库存(件)"]);
+
+      const uploadedShops = new Set();
+      const newRecords = [];
+      for (const r of listRows) {
+        const shop = String(r[cShop] || "").trim();
+        const xyItemId = String(r[cXyItem] || "").trim();
+        const xgjSkuId = String(r[cXgjSku] || "").trim();
+        if (!shop || !xyItemId || !xgjSkuId) continue;
+        uploadedShops.add(shop);
+        newRecords.push({
+          shop,
+          xyItemId,
+          xgjItemId: String(r[cXgjItem] || "").trim(),
+          spuCode: String(r[cSpuCode] || "").trim() || "-",
+          category: String(r[cCat] || "").trim() || "卡券",
+          status: String(r[cStatus] || "").trim() || "销售中",
+          title: String(r[cTitle] || "").trim(),
+          spec: String(r[cSpec] || "").trim(),
+          skuCode: String(r[cSkuCode] || "").trim() || "-",
+          xgjSkuId,
+          xySkuId: String(r[cXySku] || "").trim(),
+          price: String(r[cPrice] || "").trim() || "0.00",
+          stock: String(r[cStock] || "").trim() || "0",
+        });
+      }
+
+      if (!newRecords.length) {
+        throw new Error("未在上传的商品列表文件中读取到有效的闲管家 SKU 行");
+      }
+
+      // 保留未出现在上传文件中的其他店铺原行，仅同步更新本次上传涉及的店铺
+      const keptOtherShopRows = [];
+      const oldShopItemGroups = new Map();
+      let oldTargetShopCount = 0;
+      for (const r of baseTemplate.rows || []) {
+        const shop = String(r[0] || "").trim();
+        if (!uploadedShops.has(shop)) {
+          keptOtherShopRows.push(r.slice());
+          continue;
+        }
+        oldTargetShopCount++;
+        const itemKey = `${shop}|${String(r[1] || "").trim()}`;
+        let grp = oldShopItemGroups.get(itemKey);
+        if (!grp) {
+          grp = [];
+          oldShopItemGroups.set(itemKey, grp);
+        }
+        grp.push(r);
+      }
+
+      let idUpdated = 0;
+      let specUpdated = 0;
+      let added = 0;
+      const syncedRows = [];
+      const matchedOldCount = new Set();
+
+      for (const nr of newRecords) {
+        const itemKey = `${nr.shop}|${nr.xyItemId}`;
+        const oldGroup = oldShopItemGroups.get(itemKey) || [];
+        const matchKey = normalizeSkuMatchKey(nr.spec);
+        let oldRow = oldGroup.find((r) => String(r[10] || "").trim() === nr.xgjSkuId);
+        if (!oldRow) {
+          oldRow = oldGroup.find((r) => normalizeSkuMatchKey(r[8]) === matchKey);
+        }
+
+        if (oldRow) {
+          matchedOldCount.add(oldRow);
+          if (
+            String(oldRow[10] || "").trim() !== nr.xgjSkuId ||
+            String(oldRow[11] || "").trim() !== nr.xySkuId ||
+            String(oldRow[2] || "").trim() !== nr.xgjItemId
+          ) {
+            idUpdated++;
+          }
+          if (String(oldRow[8] || "").trim() !== nr.spec) {
+            specUpdated++;
+          }
+          const next = oldRow.slice();
+          next[0] = nr.shop;
+          next[1] = nr.xyItemId;
+          next[2] = nr.xgjItemId || next[2];
+          next[4] = nr.category || next[4];
+          next[5] = nr.status || next[5];
+          next[6] = nr.title || next[6];
+          next[8] = nr.spec;
+          next[10] = nr.xgjSkuId;
+          next[11] = nr.xySkuId;
+          next[13] = nr.price;
+          next[14] = nr.stock;
+          if (noteCol >= 0) next[noteCol] = "";
+          syncedRows.push(next);
+        } else {
+          added++;
+          const inheritedDesc = oldGroup[0]?.[7] || "";
+          const next = Array.from({ length: baseHeaders.length }, () => "");
+          next[0] = nr.shop;
+          next[1] = nr.xyItemId;
+          next[2] = nr.xgjItemId;
+          next[3] = nr.spuCode;
+          next[4] = nr.category;
+          next[5] = nr.status;
+          next[6] = nr.title;
+          next[7] = inheritedDesc;
+          next[8] = nr.spec;
+          next[9] = nr.skuCode;
+          next[10] = nr.xgjSkuId;
+          next[11] = nr.xySkuId;
+          next[12] = "0.00";
+          next[13] = nr.price;
+          next[14] = nr.stock;
+          syncedRows.push(next);
+        }
+      }
+
+      const removed = Math.max(0, oldTargetShopCount - matchedOldCount.size);
+      const finalRows = [...keptOtherShopRows, ...syncedRows];
+      if (noteCol >= 0) {
+        for (let i = 0; i < finalRows.length; i++) {
+          finalRows[i][noteCol] = i < fixedNotes.length ? fixedNotes[i] : "";
+        }
+      }
+
+      return {
+        template: {
+          ...baseTemplate,
+          sourceFiles: [`ID已同步(${sourceFiles.join(" + ")})`],
+          rows: finalRows,
+        },
+        syncStats: {
+          shops: [...uploadedShops],
+          total: finalRows.length,
+          idUpdated,
+          specUpdated,
+          added,
+          removed,
+        },
+      };
+    }
+
     async function handleExportTemplateUpload(inputEl) {
       const files = [...(inputEl.files || [])];
       inputEl.value = "";
@@ -4630,6 +4822,34 @@
           sourceFiles.push(f.name);
         }
 
+        // 若上传的是闲管家 26 列「商品列表导出 CSV/XLSX」，自动按店铺+商品+面值同步最新管家SKU ID 到 16 列官方批量编辑模板
+        if (isXgjProductListHeaders(mergedHeaders)) {
+          let baseTpl = getActiveExportTemplate();
+          if (!baseTpl) baseTpl = await fetchDefaultExportTemplate();
+          const baseCols = resolveExportColumns(baseTpl?.headers || []);
+          if (!baseTpl || !baseCols.isXgjBatchEdit) {
+            throw new Error("未加载到 16 列闲管家官方批量编辑基底模板，无法自动同步 ID");
+          }
+          const { template: syncedTemplate, syncStats } = mergeXgjProductListIntoTemplate(
+            baseTpl,
+            mergedHeaders,
+            mergedRows,
+            sourceFiles
+          );
+          customExportTemplateMemory = syncedTemplate;
+          try {
+            localStorage.setItem(EXPORT_TEMPLATE_STORAGE_KEY, JSON.stringify(syncedTemplate));
+          } catch {
+            // 超出 localStorage 上限时保留在当前会话内存
+          }
+          updateExportTemplateStatus();
+          showExportToast(
+            `<div>已智能同步最新闲管家 ID（<strong>${escapeHtml(syncStats.shops.join(" / "))}</strong> · 保留 16 列官方编辑格式）</div>` +
+            `<div class="num" style="margin-top:4px;">更新 ID <strong>${syncStats.idUpdated}</strong> 条 · 规格更名 <strong>${syncStats.specUpdated}</strong> 条 · 新增规格 <strong>${syncStats.added}</strong> 条 · 清理失效 <strong>${syncStats.removed}</strong> 条（共 <strong>${syncStats.total}</strong> 条 SKU）</div>`
+          );
+          return;
+        }
+
         const cols = resolveExportColumns(mergedHeaders);
         const salesCol = mergedHeaders.indexOf("销量");
         const numericCols = cols.isXgjBatchEdit
@@ -4642,6 +4862,7 @@
           numericCols: numericCols.length ? numericCols : [cols.stockCol],
           editableCols: cols.isXgjBatchEdit ? [6, 7, 12, 13, 14] : [],
           noteCol: cols.noteCol,
+          ooxmlShell: cols.isXgjBatchEdit && defaultExportTemplate?.ooxmlShell ? defaultExportTemplate.ooxmlShell : null,
           headers: mergedHeaders,
           rows: mergedRows,
         };
