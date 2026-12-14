@@ -345,7 +345,7 @@ function buildHelpText(defaultMargin, feePct) {
     "Bitrefill 采购 (仅指定群内店主 @机器人 可用):",
     "  余额 / 余额-1 / 余额-2",
     "  账号-1 充值 10 / 账号-2 充值 10（USD 余额，USDT / BSC）",
-    "  校正限额-1 / 校正限额-2 剩余笔数 YYYY-MM-DD HH:mm（官网下次更新时间，北京时间）",
+    "  校正限额-2 剩余笔数 YYYY-MM-DD HH:mm（官网下次更新时间，北京时间）",
     "  采购-1 AT 10 [数量] [入库]  (账号1，可简写「采购」)",
     "  采购 GB 5+20 [套数] [入库]  (多面值合单一键采购)",
     "  采购 GB 25  (无单档位自动拆成 20+5 合单采购)",
@@ -487,41 +487,39 @@ export class CommandEngine {
       : this.config.bitrefill?.dailyLimit || 25;
   }
 
-  _quotaKey(account = 1) {
-    const acc = Number(account) === 2 ? 2 : 1;
-    const client = this._getBitrefillClient(acc);
+  _quotaKey2() {
+    const client = this._getBitrefillClient(2);
     const identity = client?.apiId || client?.apiKey;
-    return identity ? `bf_quota_${acc}_` + createHash("sha256").update(identity).digest("hex") : null;
+    return identity ? "bf_quota_2_" + createHash("sha256").update(identity).digest("hex") : null;
   }
 
   _quotaObservation(account) {
-    const acc = Number(account) === 2 ? 2 : 1;
-    const key = this._quotaKey(acc);
+    if (Number(account) !== 2) return null;
+    const key = this._quotaKey2();
     const raw = key && this.db.getSetting(key);
     if (!raw) return null;
     try { return JSON.parse(raw); } catch { return null; }
   }
 
-  _recordQuota(account, tokens) {
-    const acc = Number(account) === 2 ? 2 : 1;
-    const key = this._quotaKey(acc);
-    if (!key) return `账号${acc}未配置`;
+  _recordQuota2(tokens) {
+    const key = this._quotaKey2();
+    if (!key) return "账号2未配置";
     if (tokens.length === 2 && tokens[1] === "清除") {
       this.db.setSetting(key, "");
-      return `已清除账号${acc}的官网限额记录，恢复订单估算。`;
+      return "已清除账号2的官网限额记录，恢复订单估算。";
     }
     const [, count, date, time] = tokens;
-    const limit = this._getAccountDailyLimit(acc);
+    const limit = this._getAccountDailyLimit(2);
     const remaining = Number(count);
     const at = Date.now();
     const updateAt = Date.parse(`${date}T${time}:00+08:00`);
     if (tokens.length !== 4 || !/^\d+$/.test(count) || remaining > limit ||
         !Number.isFinite(updateAt) || formatTimeCN(updateAt).slice(0, 16) !== `${date} ${time}` ||
         updateAt <= at || updateAt > at + 86400000) {
-      return `格式: 校正限额-${acc} 剩余笔数 YYYY-MM-DD HH:mm\n剩余笔数须为 0 至 ${limit}，请填写未来24小时内的官网下次更新时间（北京时间）。`;
+      return `格式: 校正限额-2 剩余笔数 YYYY-MM-DD HH:mm\n剩余笔数须为 0 至 ${limit}，请填写未来24小时内的官网下次更新时间（北京时间）。`;
     }
     this.db.setSetting(key, JSON.stringify({ limit, remaining, at, updateAt }));
-    return `已记录账号${acc}官网剩余 ${remaining}/${limit} 笔，${date} ${time} 更新后请复核。校正仅影响本地估算，不能提高官网限额。\n发送「校正限额-${acc} 清除」可撤销。`;
+    return `已记录账号2官网剩余 ${remaining}/${limit} 笔，${date} ${time} 更新后请复核。校正仅影响本地估算，不能提高官网限额。\n发送「校正限额-2 清除」可撤销。`;
   }
 
   _getUkDailyLimit() {
@@ -745,12 +743,10 @@ export class CommandEngine {
         amount: Number(amount),
       });
     }
-    const quotaFixMatch = cmd.match(/^校正限额(?:-([12]))?$/u);
-    if (quotaFixMatch) {
+    if (cmd === "校正限额-2") {
       const gate = this._checkBuyPermission({ chatId, senderId, senderName, isGroup, mentioned, isDirectCommand });
       if (!gate.ok) return gate.reply;
-      const acc = quotaFixMatch[1] ? Number(quotaFixMatch[1]) : 1;
-      return this._recordQuota(acc, tokens);
+      return this._recordQuota2(tokens);
     }
     const balMatch = cmd.match(/^(余额|查余额|bf余额|bitrefill余额)(?:-([12]))?$/u);
     if (balMatch) {

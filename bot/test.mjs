@@ -1089,13 +1089,6 @@ async function runTests() {
         assert.match(dualBalReply, /【账号1】[\s\S]*当前余额: 0\.00 USD[\s\S]*今日剩余限额: 25\/25 笔[\s\S]*英国区限额: 5\/5 笔[\s\S]*【账号2】[\s\S]*今日剩余限额: 12\/15 笔[\s\S]*英国区限额: 5\/5 笔/);
         assert.doesNotMatch(dualBalReply, /接口模式|单笔限额|#[0-9]/);
 
-        // 账号1 官网限额校正与清除（与账号2独立隔离）
-        const fix1Msg = await cmd("校正限额-1 3 2026-12-14 09:58");
-        assert.match(fix1Msg, /已记录账号1官网剩余 3\/25 笔/);
-        assert.match(await cmd("余额-1"), /【账号1】[\s\S]*今日剩余限额: 3\/25 笔（官网校正后估算）[\s\S]*官网下次更新: 12-14 09:58/);
-        assert.match(await cmd("校正限额-1 清除"), /已清除账号1的官网限额记录/);
-        assert.match(await cmd("余额-1"), /今日剩余限额: 25\/25 笔（订单估算）/);
-
         client.updateConfig({ apiKey: "replacement" });
         assert.match(await cmd("余额-2"), /14\/15 笔/);
         client.updateConfig({ apiKey: "mock-account-two" });
