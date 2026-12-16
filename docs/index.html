@@ -2943,10 +2943,9 @@
 
       const assigned = new Set();
       const renderRow = (id, st) => {
-        const excluded = isExcludedSiteBrand(id, selectedBrand);
         const brandStat = st.byBrand?.[selectedBrand];
-        const bCountries = excluded ? 0 : (brandStat ? brandStat.countryCount : st.countryCount);
-        const bOffers = excluded ? 0 : (brandStat ? brandStat.offerCount : st.offerCount);
+        const bCountries = brandStat ? brandStat.countryCount : st.countryCount;
+        const bOffers = brandStat ? brandStat.offerCount : st.offerCount;
         const ok = bOffers > 0;
         const staleLabel = getStaleSnapshotLabel(id, st.updatedAt);
         const pillCls = ok ? (st.status === "stale_cache" || staleLabel ? "st-warn" : "st-save") : (st.offerCount > 0 ? "st-neutral" : "st-danger");
@@ -2974,7 +2973,7 @@
           if (!sites[id]) continue;
           assigned.add(id);
           const st = sites[id];
-          const bOffers = isExcludedSiteBrand(id, selectedBrand) ? 0 : (st.byBrand?.[selectedBrand]?.offerCount ?? st.offerCount);
+          const bOffers = st.byBrand?.[selectedBrand]?.offerCount ?? st.offerCount;
           if (bOffers > 0) activeCount++;
           rows.push(renderRow(id, st));
         }
@@ -3523,32 +3522,58 @@
       alert("已清除本地保存的 GitHub Token");
     }
 
+    async function fetchJsonWithTimeout(url, timeoutMs = 15000, cacheMode = "no-store") {
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      try {
+        const res = await fetch(url, {
+          cache: cacheMode,
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!data?.generatedAt || !Array.isArray(data?.offers)) {
+          throw new Error("数据结构不完整");
+        }
+        return data;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
     async function fetchLatestData() {
       const ts = Date.now();
-      const urls = [`./data/latest.json?t=${ts}`, `${RAW_LATEST_URL}?t=${ts}`];
-      const settled = await Promise.allSettled(
-        urls.map(async (u) => {
-          const res = await fetch(u, { cache: "no-store" });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
-          if (!data?.generatedAt || !Array.isArray(data?.offers)) {
-            throw new Error("数据结构不完整");
+      const raceUrls = (urls, timeoutMs, cacheMode) =>
+        new Promise((resolve, reject) => {
+          let pending = urls.length;
+          let firstErr = null;
+          let settled = false;
+          for (const u of urls) {
+            fetchJsonWithTimeout(u, timeoutMs, cacheMode).then(
+              (data) => {
+                if (!settled) {
+                  settled = true;
+                  resolve(data);
+                }
+              },
+              (err) => {
+                if (!firstErr) firstErr = err;
+                pending -= 1;
+                if (pending === 0 && !settled) {
+                  reject(firstErr || new Error("无法获取行情数据"));
+                }
+              }
+            );
           }
-          return data;
-        })
-      );
+        });
 
-      const candidates = settled
-        .filter((r) => r.status === "fulfilled" && r.value)
-        .map((r) => r.value);
-
-      if (!candidates.length) {
-        const firstErr = settled.find((r) => r.status === "rejected")?.reason;
-        throw firstErr || new Error("无法获取行情数据");
+      // 第一轮：同源与 Raw 竞速，最快成功即立刻渲染（不再被慢源拖死）
+      try {
+        return await raceUrls([`./data/latest.json?t=${ts}`, `${RAW_LATEST_URL}?t=${ts}`], 15000, "no-store");
+      } catch {
+        // 第二轮兜底重试：允许命中边缘/浏览器缓存，提升弱网成功率
+        return await raceUrls(["./data/latest.json", RAW_LATEST_URL], 20000, "default");
       }
-
-      candidates.sort((a, b) => new Date(b.generatedAt).getTime() - new Date(a.generatedAt).getTime());
-      return candidates[0];
     }
 
     async function refreshData(silent = false) {
@@ -4874,12 +4899,11 @@
       document.getElementById("countrySearch").addEventListener("input", renderCountries);
       updateTokenStatusTip();
 
+      // 导出模板后台静默预热，不阻塞首屏行情渲染
+      fetchDefaultExportTemplate().then(() => updateExportTemplateStatus()).catch(() => {});
+
       try {
-        const [latestData] = await Promise.all([
-          fetchLatestData(),
-          fetchDefaultExportTemplate(),
-        ]);
-        appData = latestData;
+        appData = await fetchLatestData();
         lastCheckedAt = Date.now();
         updateMetaLine();
         updateExportTemplateStatus();
@@ -4894,6 +4918,7 @@
         alertRules = await fetchAlertRules();
         renderAlerts();
       } catch (err) {
+        console.error("初始化行情加载失败:", err);
         document.getElementById("metaLine").textContent = "数据加载失败";
         document.getElementById("offerList").innerHTML = `<div class="surface empty-box">无法读取行情数据：${escapeHtml(err.message)}</div>`;
       }
