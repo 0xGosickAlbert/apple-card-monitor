@@ -1,11 +1,11 @@
 {
-  "updatedAt": "2026-12-22T10:38:35.992Z",
+  "updatedAt": "2026-12-22T17:42:27.225Z",
   "items": {
     "apple|AU|tamana": {
       "inStock": false,
       "inStockCount": 0,
-      "lastCheckedAt": "2026-12-22T10:38:35.992Z",
-      "lastOutOfStockAt": "2026-12-22T10:38:35.992Z",
+      "lastCheckedAt": "2026-12-22T17:42:27.225Z",
+      "lastOutOfStockAt": "2026-12-22T17:42:27.225Z",
       "lastNotifiedAt": null
     },
     "apple|DE|coinsbee": {
@@ -25,8 +25,8 @@
     "apple|NZ|tamana": {
       "inStock": false,
       "inStockCount": 0,
-      "lastCheckedAt": "2026-12-22T10:38:35.992Z",
-      "lastOutOfStockAt": "2026-12-22T10:38:35.992Z",
+      "lastCheckedAt": "2026-12-22T17:42:27.225Z",
+      "lastOutOfStockAt": "2026-12-22T17:42:27.225Z",
       "lastNotifiedAt": null
     }
   },
@@ -34,22 +34,22 @@
     "apple|AU|tamana": {
       "initialized": true,
       "hadAnyStock": false,
-      "lastCheckedAt": "2026-12-22T10:38:35.992Z"
+      "lastCheckedAt": "2026-12-22T17:42:27.225Z"
     },
     "apple|DE|coinsbee": {
       "initialized": true,
       "hadAnyStock": true,
-      "lastCheckedAt": "2026-12-22T10:38:35.992Z"
+      "lastCheckedAt": "2026-12-22T17:42:27.225Z"
     },
     "apple|PT|coinsbee": {
       "initialized": true,
       "hadAnyStock": true,
-      "lastCheckedAt": "2026-12-22T10:38:35.992Z"
+      "lastCheckedAt": "2026-12-22T17:42:27.225Z"
     },
     "apple|NZ|tamana": {
       "initialized": true,
       "hadAnyStock": false,
-      "lastCheckedAt": "2026-12-22T10:38:35.992Z"
+      "lastCheckedAt": "2026-12-22T17:42:27.225Z"
     }
   }
 }
