@@ -407,8 +407,8 @@ export const BRAND_SERIES = [
 
 export const EXCLUDED_COUNTRIES = new Set(["KR", "MY", "HK", "DM"]);
 export const EXCLUDED_COUNTRIES_BY_BRAND = {
-  apple: new Set(["KR", "MY", "HK", "DM", "NA", "ZA", "EU"]),
-  playstation: new Set(["TW"]),
+  apple: new Set(["KR", "MY", "HK", "DM", "NA", "ZA"]),
+  playstation: new Set(["GR"]),
   xbox: new Set(["DM", "MH", "TL", "ZW", "WW"]),
   steam: new Set(["DM"]),
   nintendo: new Set(["DM"]),
@@ -417,7 +417,7 @@ export const EXCLUDED_COUNTRIES_BY_BRAND = {
   blizzard: new Set(["DM"]),
 };
 
-const GLOBAL_EXCLUDED_COUNTRIES = new Set(["WW", "XI"]);
+const GLOBAL_EXCLUDED_COUNTRIES = new Set(["WW", "XI", "EU", "TW"]);
 const zhRegionNames = typeof Intl !== "undefined" && Intl.DisplayNames
   ? new Intl.DisplayNames(["zh-Hans"], { type: "region" })
   : null;
@@ -453,7 +453,7 @@ export function getCountryMeta(rawCode) {
 }
 
 /**
- * 判断该国家在指定品牌系列下是否需要排除（全系列统一剔除全球 WW 与国际区 XI）
+ * 判断地区是否命中全系列或当前系列的排除规则。
  */
 export function isExcludedCountry(country, brand = "apple") {
   if (GLOBAL_EXCLUDED_COUNTRIES.has(country)) return true;
